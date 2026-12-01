@@ -1,0 +1,30 @@
+.env
+.env.local
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# Local databases
+*.db
+*.sqlite3
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Build / runtime
+dist/
+build/
+logs/
+uploads/
+
+# RagFlow local deployment
+infra/ragflow/ragflow-logs/
+infra/ragflow/local-accounts.md

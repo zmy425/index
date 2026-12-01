@@ -1,0 +1,123 @@
+{
+  "started_at": "2026-11-18T03:13:48.735715+00:00",
+  "finished_at": "2026-11-18T03:13:56.821752+00:00",
+  "base_url": "http://localhost:9380",
+  "embedding_mode": "auto",
+  "dataset_id": "858a976af0f74a49a7cc3403766be157",
+  "dataset_name": "kb_w1_verify_b78a43e6",
+  "results": [
+    {
+      "step": "0",
+      "name": "healthz",
+      "status": "PASS",
+      "health": {
+        "db": "ok",
+        "redis": "ok",
+        "doc_engine": "ok",
+        "storage": "ok",
+        "message_queue": "ok",
+        "status": "ok"
+      }
+    },
+    {
+      "step": "1",
+      "name": "create dataset",
+      "status": "PASS",
+      "dataset_id": "858a976af0f74a49a7cc3403766be157",
+      "embedding_model": "b2b991cf1b6c4d06a079fa3e982a688c"
+    },
+    {
+      "step": "2",
+      "name": "upload document",
+      "status": "PASS",
+      "document_id": "56ebac229f6048de8820317608b5aa95",
+      "size": 355
+    },
+    {
+      "step": "3",
+      "name": "parse document to READY",
+      "status": "PASS",
+      "chunks": 1,
+      "mode": "default"
+    },
+    {
+      "step": "4",
+      "name": "retrieval returns chunks",
+      "status": "PASS",
+      "count": 1,
+      "first_doc": "w1_sample.md",
+      "vector_similarity": 0.76157105
+    },
+    {
+      "step": "4b",
+      "name": "create chat assistant bound to dataset",
+      "status": "PASS",
+      "chat_id": "c24ab562ba8549f6bf31ab3ddb35af49"
+    },
+    {
+      "step": "5",
+      "name": "chat completion with citations",
+      "status": "PASS",
+      "answer_len": 87,
+      "answer_preview": "The project is owned by Teacher Zhang [ID:0]. Milestone M1 is due on 2026-12-01 [ID:0].",
+      "reference_count": 1,
+      "reference_fields": [
+        "content",
+        "dataset_id",
+        "doc_type",
+        "document_id",
+        "document_metadata",
+        "document_name",
+        "id",
+        "image_id",
+        "positions",
+        "row_id",
+        "similarity",
+        "term_similarity",
+        "url",
+        "vector_similarity"
+      ],
+      "reference_doc": "w1_sample.md",
+      "session_id": "c96e5d71ca2b4beba43516dad602acb6",
+      "note": null
+    },
+    {
+      "step": "6",
+      "name": "agent endpoint reachable",
+      "status": "PASS",
+      "note": "未配置 agent；端点可达，权限校验生效",
+      "code": 103
+    },
+    {
+      "step": "7",
+      "name": "invalid key rejected (auth)",
+      "status": "PASS",
+      "http": 401,
+      "code": 401,
+      "mapped_to": "UPSTREAM_AUTH_ERROR"
+    },
+    {
+      "step": "8",
+      "name": "cross-tenant dataset denied (permission)",
+      "status": "PASS",
+      "http": 200,
+      "code": 403,
+      "mapped_to": "UPSTREAM_PERMISSION_ERROR"
+    },
+    {
+      "step": "9",
+      "name": "still-running (106 semantics) mapped",
+      "status": "PASS",
+      "engine_code": 102,
+      "retry_after": 2.0,
+      "note": "v1.0.0 实测用 102 + RUNNING 文案表达同一语义"
+    }
+  ],
+  "summary": {
+    "pass": 11,
+    "fail": 0,
+    "blocked": 0,
+    "skipped": 0,
+    "not_observed": 0
+  }
+}
