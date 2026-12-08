@@ -92,7 +92,7 @@ def visible_document_ids(
 def ensure_material_visible(db: Session, principal: Principal, material: Material) -> Material:
     """角色 × 项目范围 × 密级三重判定；任一不满足统一按 404 隐藏资源。"""
     policy = get_policy()
-    if not policy.can(principal.roles, "material.view"):
+    if not policy.can(principal.roles, "material:view"):
         raise ApiError(ErrorCode.NOT_FOUND_OR_DENIED)
 
     if "principal" not in principal.roles:

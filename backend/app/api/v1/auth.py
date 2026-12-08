@@ -7,12 +7,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.api.deps import CurrentPrincipal, DbSession, load_user_roles
+from app.core.audit import client_ip, write_audit
 from app.core.authz import get_policy
+from app.core.context import get_request_id
 from app.core.errors import ApiError, ErrorCode
 from app.core.responses import envelope
 from app.core.redis_client import deny_token
 from app.core.security import create_access_token, try_decode_access_token, verify_password
-from app.db.enums import UserStatus
+from app.db.enums import AuditResult, UserStatus
 from app.db.models import ProjectMember, User
 
 router = APIRouter(tags=["auth"])
@@ -34,15 +36,47 @@ def _user_payload(user: User, roles: list[str]) -> dict:
 
 
 @router.post("/auth/login")
-def login(body: LoginRequest, db: DbSession) -> dict:
+def login(body: LoginRequest, request: Request, db: DbSession) -> dict:
     user = db.execute(select(User).where(User.account == body.account)).scalar_one_or_none()
     if user is None or not verify_password(body.password, user.pwd_hash):
+        write_audit(
+            db,
+            actor_id=user.id if user is not None else None,
+            action="auth.login",
+            result=AuditResult.FAILED,
+            request_id=get_request_id(),
+            target_type="user" if user is not None else None,
+            target_id=str(user.id) if user is not None else None,
+            ip=client_ip(request),
+            detail='{"reason": "invalid_credentials"}',
+        )
         raise ApiError(ErrorCode.UNAUTHENTICATED, "账号或密码错误")
     if user.status != UserStatus.ACTIVE:
+        write_audit(
+            db,
+            actor_id=user.id,
+            action="auth.login",
+            result=AuditResult.FAILED,
+            request_id=get_request_id(),
+            target_type="user",
+            target_id=str(user.id),
+            ip=client_ip(request),
+            detail='{"reason": "inactive"}',
+        )
         raise ApiError(ErrorCode.UNAUTHENTICATED, "账号已停用")
 
     role_codes = load_user_roles(db, user.id)
     token, expires_in = create_access_token(user.id, role_codes)
+    write_audit(
+        db,
+        actor_id=user.id,
+        action="auth.login",
+        result=AuditResult.SUCCESS,
+        request_id=get_request_id(),
+        target_type="user",
+        target_id=str(user.id),
+        ip=client_ip(request),
+    )
     return envelope(
         {
             "token": token,
@@ -72,6 +106,7 @@ def me(principal: CurrentPrincipal, db: DbSession) -> dict:
 
 @router.post("/auth/logout")
 def logout(request: Request) -> dict:
+    request.state.audit_action = "auth.logout"
     header = request.headers.get("Authorization", "")
     if header.lower().startswith("bearer "):
         payload = try_decode_access_token(header[7:])

@@ -35,7 +35,13 @@ def _ragflow_status() -> str:
 
 
 @router.get("/health")
-def health(db: DbSession) -> dict:
+@router.get("/health/live")
+def health_live() -> dict:
+    return envelope({"status": "up", "version": get_settings().ragflow_version})
+
+
+@router.get("/health/ready")
+def health_ready(db: DbSession) -> dict:
     settings = get_settings()
     try:
         db.execute(text("SELECT 1"))
@@ -49,6 +55,7 @@ def health(db: DbSession) -> dict:
     return envelope(
         {
             "status": overall,
+            "database": db_status,
             "ragflow": ragflow,
             "version": settings.ragflow_version,
         }

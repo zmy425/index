@@ -1,11 +1,17 @@
 openapi: 3.0.3
 info:
   title: 项目团队智能化知识库平台 API
-  version: 1.1.0
+  version: 1.4.0
   description: |
-    v1.1.0 接口契约。前端按本文件 mock，后端按本文件实现。
-    v1.1 在 v1.0 基础上新增：驳回后项目编辑（PATCH /projects/{project_id}）、
-    引用定位页码与包围盒（Citation.page_no / Citation.positions）；均为向后兼容增量。
+    v1.4.0 接口契约。前端按本文件 mock，后端按本文件实现。
+    v1.4.0 智能分析接入 RagFlow 分析智能体：规则指标照旧计算，结果 summary 可由智能体生成；
+    result 新增 engine / degraded 字段，智能体不可用时静默回退规则分析。
+    v1.3.0 立项改为草稿流程：新增 draft 状态、POST /projects/{id}/submit、GET /teachers；
+    学生发起的项目必须指定教师导师并由导师提交（ADR-003）。
+    v1.2.1 新增跨项目材料列表 GET /materials；材料返回补充 project_name。
+    v1.2.0 对齐 P0：权限矩阵改为 actions/menus 共享结构；项目创建新增 mentor_id；
+    分页默认 page_size=10；材料解析状态对外使用 searchable；
+    健康检查拆分为 /health(live) 与 /health/ready。
 
     统一约定：
     - 所有接口前缀 `/api/v1`。
@@ -50,12 +56,12 @@ paths:
   /health:
     get:
       tags: [system]
-      summary: 健康检查与引擎状态
+      summary: 进程存活检查（不探测外部依赖）
       security: []
       operationId: getHealth
       responses:
         '200':
-          description: 服务状态
+          description: 进程存活
           content:
             application/json:
               schema:
@@ -65,9 +71,56 @@ paths:
                     properties:
                       data:
                         type: object
-                        required: [status, ragflow]
+                        required: [status, version]
+                        properties:
+                          status: { type: string, enum: [up] }
+                          version: { type: string }
+
+  /health/live:
+    get:
+      tags: [system]
+      summary: 进程存活检查（/health 的显式路径）
+      security: []
+      operationId: getHealthLive
+      responses:
+        '200':
+          description: 进程存活
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [status, version]
+                        properties:
+                          status: { type: string, enum: [up] }
+                          version: { type: string }
+
+  /health/ready:
+    get:
+      tags: [system]
+      summary: 就绪检查（数据库与 RagFlow）
+      security: []
+      operationId: getHealthReady
+      responses:
+        '200':
+          description: 依赖状态
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [status, database, ragflow, version]
                         properties:
                           status: { type: string, enum: [up, degraded, down] }
+                          database: { type: string, enum: [up, down] }
                           ragflow: { type: string, enum: [up, degraded, down] }
                           version: { type: string }
 
@@ -131,6 +184,26 @@ paths:
               schema:
                 $ref: '#/components/schemas/BaseEnvelope'
 
+  /teachers:
+    get:
+      tags: [user]
+      summary: 可选指导教师列表（学生立项选导师）
+      description: 登录即可访问；只返回 status=active 且具有 teacher 角色的用户。
+      operationId: listTeachers
+      responses:
+        '200':
+          description: 教师列表（不分页）
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/User' }
+
   /projects:
     get:
       tags: [project]
@@ -172,7 +245,10 @@ paths:
     post:
       tags: [project]
       summary: 发起项目立项（FR-01）
-      description: 教师完全、学生受限（需加入项目或被邀请后才能申报，具体由后端策略判定）。
+      description: |
+        教师完全、学生受限（需已是有效项目成员才能申报）。
+        创建后项目处于 draft（草稿），不直接送审；由 POST /projects/{id}/submit 提交审批。
+        学生发起的项目必须指定指导教师（mentor_id，须为 teacher 角色），由导师确认并提交（ADR-003）。
       operationId: createProject
       requestBody:
         required: true
@@ -182,7 +258,7 @@ paths:
               $ref: '#/components/schemas/ProjectCreateRequest'
       responses:
         '201':
-          description: 已提交，等待院长审批
+          description: 已创建草稿，等待提交审批
           content:
             application/json:
               schema:
@@ -220,10 +296,10 @@ paths:
           $ref: '#/components/responses/NotFoundOrDenied'
     patch:
       tags: [project]
-      summary: 修改被驳回的立项并重新送审（FR-01）
+      summary: 修改草稿或被驳回的立项（FR-01）
       description: |
-        仅项目负责人可操作；仅 status=rejected 可修改。
-        保存成功后状态回到 pending（修改并重新送审），不另设提交接口。
+        仅项目负责人可操作；仅 status=draft 或 rejected 可修改。
+        保存不改变状态，修改完成后由负责人/导师调用 POST /projects/{id}/submit 重新送审。
       operationId: updateProject
       parameters:
         - $ref: '#/components/parameters/ProjectId'
@@ -235,7 +311,7 @@ paths:
               $ref: '#/components/schemas/ProjectUpdateRequest'
       responses:
         '200':
-          description: 已保存并重新进入待审批
+          description: 已保存
           content:
             application/json:
               schema:
@@ -253,6 +329,36 @@ paths:
           $ref: '#/components/responses/Conflict'
         '422':
           $ref: '#/components/responses/ValidationError'
+
+  /projects/{project_id}/submit:
+    post:
+      tags: [project]
+      summary: 提交立项审批（FR-01）
+      description: |
+        仅 status=draft 或 rejected 可提交，提交后进入 pending 等待院长审批。
+        项目负责人可提交本人项目；学生发起的项目须由该项目指导教师（mentor_id）提交，
+        学生本人不可自主提交（ADR-003）。
+      operationId: submitProject
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      responses:
+        '200':
+          description: 已提交，等待院长审批
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Project'
+        '403':
+          $ref: '#/components/responses/ActionForbidden'
+        '404':
+          $ref: '#/components/responses/NotFoundOrDenied'
+        '409':
+          $ref: '#/components/responses/Conflict'
 
   /projects/{project_id}/approval:
     post:
@@ -280,6 +386,12 @@ paths:
                     properties:
                       data:
                         $ref: '#/components/schemas/Project'
+        '400':
+          description: 驳回意见必填（40001）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '403':
           $ref: '#/components/responses/ActionForbidden'
         '404':
@@ -847,6 +959,55 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
 
+  /materials:
+    get:
+      tags: [material]
+      summary: 跨项目材料列表（FR-04，按项目与密级裁剪）
+      description: |
+        仅返回当前用户可见项目内的材料，逐条按密级与上传人归属裁剪。
+        院长：public/project；教师：项目内全部；学生：public/project + 本人上传的全部。
+      operationId: listAllMaterials
+      parameters:
+        - name: project_id
+          in: query
+          schema: { type: integer, format: int64 }
+          description: 不传则查询全部可见项目
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: type
+          in: query
+          schema: { $ref: '#/components/schemas/MaterialType' }
+        - name: classification
+          in: query
+          schema: { $ref: '#/components/schemas/Classification' }
+        - name: parse_status
+          in: query
+          schema: { $ref: '#/components/schemas/ParseStatus' }
+        - name: keyword
+          in: query
+          schema: { type: string }
+          description: 匹配标题或文件名
+      responses:
+        '200':
+          description: 材料分页列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        allOf:
+                          - $ref: '#/components/schemas/PageBase'
+                          - type: object
+                            properties:
+                              items:
+                                type: array
+                                items: { $ref: '#/components/schemas/Material' }
+        '404':
+          $ref: '#/components/responses/NotFoundOrDenied'
+
   /materials/{material_id}:
     get:
       tags: [material]
@@ -1072,7 +1233,11 @@ paths:
     post:
       tags: [analysis]
       summary: 发起智能分析（FR-10~12）
-      description: 结果按发起人权限裁剪；学生不看全院对比，且仅限本项目。
+      description: |
+        异步执行，202 返回 queued 记录。规则指标始终由后端计算；
+        配置了分析智能体（RAGFLOW_ANALYSIS_AGENT_ID）且发起人可见材料存在时，
+        结果 summary 由智能体基于材料生成；智能体超时/报错时回退规则结果并标记 degraded。
+        结果按发起人权限裁剪；学生不看全院对比，且仅限本项目。
       operationId: createAnalysis
       parameters:
         - $ref: '#/components/parameters/ProjectId'
@@ -1546,7 +1711,7 @@ components:
       required: [page, page_size, total]
       properties:
         page: { type: integer, example: 1 }
-        page_size: { type: integer, example: 20 }
+        page_size: { type: integer, example: 10 }
         total: { type: integer, example: 0 }
 
     RoleCode:
@@ -1616,7 +1781,7 @@ components:
 
     ProjectStatus:
       type: string
-      enum: [pending, active, rejected, closing, archived]
+      enum: [draft, pending, active, rejected, closing, archived]
 
     ProjectBrief:
       type: object
@@ -1643,6 +1808,7 @@ components:
             planned_start: { type: string, format: date }
             planned_end: { type: string, format: date }
             approved_at: { type: string, format: date-time, nullable: true }
+            mentor_id: { type: integer, format: int64, nullable: true }
             member_count: { type: integer }
             material_count: { type: integer }
             public_scope:
@@ -1659,6 +1825,11 @@ components:
         goals: { type: string, maxLength: 2000 }
         planned_start: { type: string, format: date }
         planned_end: { type: string, format: date }
+        mentor_id:
+          type: integer
+          format: int64
+          nullable: true
+          description: 指导教师；学生发起的项目必填，且须为 teacher 角色
         member_ids:
           type: array
           items: { type: integer, format: int64 }
@@ -1672,6 +1843,7 @@ components:
         goals: { type: string, maxLength: 2000 }
         planned_start: { type: string, format: date }
         planned_end: { type: string, format: date }
+        mentor_id: { type: integer, format: int64, nullable: true }
 
     ApprovalRequest:
       type: object
@@ -1814,7 +1986,7 @@ components:
 
     ParseStatus:
       type: string
-      enum: [uploaded, parsing, ready, failed]
+      enum: [uploaded, parsing, searchable, failed]
 
     Material:
       type: object
@@ -1822,6 +1994,7 @@ components:
       properties:
         id: { type: integer, format: int64 }
         project_id: { type: integer, format: int64 }
+        project_name: { type: string }
         type: { $ref: '#/components/schemas/MaterialType' }
         classification: { $ref: '#/components/schemas/Classification' }
         title: { type: string }
@@ -1909,6 +2082,29 @@ components:
           type: object
           nullable: true
           additionalProperties: true
+          description: |
+            分析结果。metrics/risks 由后端规则生成；engine=ragflow_agent 时 summary 由分析智能体生成，
+            engine=rule 表示规则分析（未配置智能体、无可见材料或调用失败）；degraded=true 表示尝试
+            调用智能体失败并已回退规则结果。
+          properties:
+            summary:
+              type: string
+              description: 分析解读（智能体可用时为智能体输出，否则为规则摘要）
+            metrics:
+              type: array
+              items:
+                type: object
+                properties:
+                  label: { type: string }
+                  value: { type: string }
+            risks:
+              type: array
+              items: { type: string }
+            engine:
+              type: string
+              enum: [rule, ragflow_agent]
+            degraded:
+              type: boolean
           description: 按 requester 权限裁剪后的结果
         created_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time, nullable: true }
@@ -2009,7 +2205,7 @@ components:
             type: object
             required: [code, name, principal, teacher, student]
             properties:
-              code: { type: string, example: material.view }
+              code: { type: string, example: "material:view" }
               name: { type: string, example: 查看项目材料 }
               principal: { type: string, enum: [full, limited, none] }
               teacher: { type: string, enum: [full, limited, none] }

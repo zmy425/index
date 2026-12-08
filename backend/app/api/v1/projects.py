@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import date
 from typing import Literal
 
@@ -9,13 +10,18 @@ from pydantic import BaseModel, Field
 from app.api.deps import CurrentPrincipal, DbSession, require_function
 from app.core.errors import ApiError, ErrorCode
 from app.core.responses import envelope
+from app.db.enums import PublicScope
 from app.services.projects import (
+    apply_project_close,
     create_project,
     ensure_project_visible,
     list_projects,
+    list_teachers,
     project_payload,
     review_project,
-    update_rejected_project,
+    review_project_close,
+    submit_project,
+    update_project,
 )
 
 router = APIRouter(tags=["project"])
@@ -27,6 +33,7 @@ class ProjectCreateRequest(BaseModel):
     goals: str | None = Field(default=None, max_length=2000)
     planned_start: date | None = None
     planned_end: date | None = None
+    mentor_id: int | None = None
     member_ids: list[int] = Field(default_factory=list, max_length=100)
 
 
@@ -36,9 +43,21 @@ class ProjectUpdateRequest(BaseModel):
     goals: str | None = Field(default=None, max_length=2000)
     planned_start: date | None = None
     planned_end: date | None = None
+    mentor_id: int | None = None
 
 
 class ApprovalRequest(BaseModel):
+    decision: Literal["approve", "reject"]
+    comment: str | None = Field(default=None, max_length=1000)
+
+
+class CloseApplyRequest(BaseModel):
+    result_summary: str = Field(min_length=1, max_length=5000)
+    package_material_ids: list[int] = Field(default_factory=list)
+    public_scope: PublicScope = PublicScope.PROJECT
+
+
+class CloseApprovalRequest(BaseModel):
     decision: Literal["approve", "reject"]
     comment: str | None = Field(default=None, max_length=1000)
 
@@ -50,12 +69,20 @@ def _validation(field: str, message: str) -> ApiError:
     )
 
 
+@router.get("/teachers")
+def list_teacher_options(
+    db: DbSession,
+    principal: CurrentPrincipal,
+) -> dict:
+    return envelope(list_teachers(db))
+
+
 @router.get("/projects")
 def list_project_items(
     db: DbSession,
     principal: CurrentPrincipal,
     page: int = 1,
-    page_size: int = 20,
+    page_size: int = 10,
     stage: str | None = None,
     status: str | None = None,
     keyword: str | None = None,
@@ -78,7 +105,7 @@ def create_project_item(
     body: ProjectCreateRequest,
     request: Request,
     db: DbSession,
-    principal=require_function("project.create"),
+    principal=require_function("project:create"),
 ) -> dict:
     project = create_project(
         db,
@@ -88,6 +115,7 @@ def create_project_item(
         goals=body.goals,
         planned_start=body.planned_start,
         planned_end=body.planned_end,
+        mentor_id=body.mentor_id,
         member_ids=body.member_ids,
     )
     request.state.audit_target_type = "project"
@@ -125,11 +153,26 @@ def update_project_item(
     if "goals" in fields:
         fields["goals"] = (fields["goals"] or "").strip() or None
 
-    project = update_rejected_project(db, principal, project_id, fields)
+    project = update_project(db, principal, project_id, fields)
     request.state.audit_target_type = "project"
     request.state.audit_target_id = str(project.id)
     request.state.audit_scope = f"project:{project.id}"
-    request.state.audit_action = "project.resubmit"
+    request.state.audit_action = "project.update"
+    return envelope(project_payload(db, project, principal.user.id))
+
+
+@router.post("/projects/{project_id}/submit")
+def submit_project_item(
+    project_id: int,
+    request: Request,
+    db: DbSession,
+    principal=require_function("project:submit"),
+) -> dict:
+    project = submit_project(db, principal, project_id)
+    request.state.audit_target_type = "project"
+    request.state.audit_target_id = str(project.id)
+    request.state.audit_scope = f"project:{project.id}"
+    request.state.audit_action = "project.submit"
     return envelope(project_payload(db, project, principal.user.id))
 
 
@@ -139,7 +182,7 @@ def approve_project_item(
     body: ApprovalRequest,
     request: Request,
     db: DbSession,
-    principal=require_function("project.approve"),
+    principal=require_function("project:approve"),
 ) -> dict:
     project = review_project(
         db,
@@ -150,5 +193,64 @@ def approve_project_item(
     request.state.audit_target_type = "project"
     request.state.audit_target_id = str(project.id)
     request.state.audit_scope = f"project:{project.id}"
-    request.state.audit_action = f"project.approval.{body.decision}"
+    request.state.audit_action = "project.approval"
+    request.state.audit_detail = json.dumps(
+        {"decision": body.decision, "comment": body.comment},
+        ensure_ascii=False,
+    )
+    return envelope(project_payload(db, project, principal.user.id))
+
+
+@router.post("/projects/{project_id}/close-apply")
+def apply_project_close_item(
+    project_id: int,
+    body: CloseApplyRequest,
+    request: Request,
+    db: DbSession,
+    principal=require_function("project:archive"),
+) -> dict:
+    project = apply_project_close(
+        db,
+        principal,
+        project_id,
+        result_summary=body.result_summary,
+        package_material_ids=body.package_material_ids,
+        public_scope=body.public_scope,
+    )
+    request.state.audit_action = "project.close.apply"
+    request.state.audit_target_type = "project"
+    request.state.audit_target_id = str(project.id)
+    request.state.audit_scope = f"project:{project.id}"
+    request.state.audit_detail = json.dumps(
+        {
+            "package_material_ids": body.package_material_ids,
+            "public_scope": body.public_scope.value,
+        },
+        ensure_ascii=False,
+    )
+    return envelope(project_payload(db, project, principal.user.id))
+
+
+@router.post("/projects/{project_id}/close-approval")
+def review_project_close_item(
+    project_id: int,
+    body: CloseApprovalRequest,
+    request: Request,
+    db: DbSession,
+    principal=require_function("project:approve"),
+) -> dict:
+    project = review_project_close(
+        db,
+        principal,
+        project_id,
+        decision=body.decision,
+    )
+    request.state.audit_action = "project.close.approval"
+    request.state.audit_target_type = "project"
+    request.state.audit_target_id = str(project.id)
+    request.state.audit_scope = f"project:{project.id}"
+    request.state.audit_detail = json.dumps(
+        {"decision": body.decision, "comment": body.comment},
+        ensure_ascii=False,
+    )
     return envelope(project_payload(db, project, principal.user.id))

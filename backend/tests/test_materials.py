@@ -44,6 +44,7 @@ def material_project(client) -> dict[str, int]:
         db.commit()
         return {
             "project_id": project.id,
+            "project_name": project.name,
             "teacher_id": teacher.id,
             "student_id": student.id,
         }
@@ -124,7 +125,7 @@ def test_upload_parse_list_download_and_readiness(client, material_project) -> N
     assert material["uploader"]["id"] == material_project["teacher_id"]
 
     status = _refresh(client, teacher, material["id"])
-    assert status["parse_status"] == "ready"
+    assert status["parse_status"] == "searchable"
 
     assert "需求说明" in _titles(client, teacher, project_id)
     assert "需求说明" in _titles(client, student, project_id)
@@ -146,6 +147,13 @@ def test_upload_parse_list_download_and_readiness(client, material_project) -> N
     file_response = client.get(urlparse(url).path)
     assert file_response.status_code == 200
     assert file_response.content == b"material content\n\nsecond paragraph"
+    assert file_response.headers["content-disposition"].startswith("attachment;")
+
+    # 预览：inline=1 只对浏览器可渲染的格式生效
+    inline_response = client.get(f"{urlparse(url).path}?inline=1")
+    assert inline_response.status_code == 200
+    assert inline_response.headers["content-disposition"].startswith("inline;")
+    assert inline_response.headers["content-type"].startswith("text/plain")
 
     readiness = client.get(
         f"/api/v1/projects/{project_id}/readiness",
@@ -204,6 +212,36 @@ def test_material_visibility_by_role_and_classification(client, material_project
     )
     assert hidden.status_code == 404
     assert hidden.json()["code"] == 40400
+
+
+def test_student_cannot_escalate_upload_classification(client, material_project) -> None:
+    student = login(client, "student")
+    response = _upload(
+        client,
+        student,
+        material_project["project_id"],
+        material_type="requirement",
+        title="学生上调密级",
+        filename="student-escalate.txt",
+        classification="restricted",
+        reason="学生尝试上调",
+    )
+    assert response.status_code == 403
+    assert response.json()["code"] == 40300
+
+
+def test_upload_rejects_unknown_extension(client, material_project) -> None:
+    teacher = login(client, "teacher")
+    response = _upload(
+        client,
+        teacher,
+        material_project["project_id"],
+        material_type="requirement",
+        title="可执行文件",
+        filename="payload.exe",
+    )
+    assert response.status_code == 422
+    assert response.json()["code"] == 42200
 
 
 def test_upload_writes_engine_metadata_and_syncs_classification(
@@ -360,3 +398,82 @@ def test_readiness_all_types_when_ready(client, material_project) -> None:
     assert data["ready_count"] == 4
     assert data["missing_count"] == 0
     assert all(item["state"] == "ok" for item in data["items"])
+
+
+def test_list_materials_across_projects(client, material_project) -> None:
+    teacher = login(client, "teacher")
+    student = login(client, "student")
+    dean = login(client, "dean")
+    project_id = material_project["project_id"]
+    suffix = uuid.uuid4().hex[:6]
+
+    requirement_title = f"聚合需求-{suffix}"
+    teacher_restricted_title = f"聚合教师受限-{suffix}"
+    student_restricted_title = f"聚合学生受限-{suffix}"
+
+    for token, material_type, title, filename in (
+        (teacher, "requirement", requirement_title, "aggregate-requirement.txt"),
+        (teacher, "process", teacher_restricted_title, "aggregate-teacher.txt"),
+        (student, "process", student_restricted_title, "aggregate-student.txt"),
+    ):
+        response = _upload(
+            client,
+            token,
+            project_id,
+            material_type=material_type,
+            title=title,
+            filename=filename,
+        )
+        assert response.status_code == 201, response.text
+
+    def aggregate(token: str, query: str = "") -> dict:
+        response = client.get(
+            f"/api/v1/materials?project_id={project_id}&page_size=100{query}",
+            headers=auth_header(token),
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["data"]
+
+    teacher_data = aggregate(teacher)
+    teacher_titles = [item["title"] for item in teacher_data["items"]]
+    assert requirement_title in teacher_titles
+    assert teacher_restricted_title in teacher_titles
+    assert student_restricted_title in teacher_titles
+    assert all(item["project_name"] == material_project["project_name"] for item in teacher_data["items"])
+
+    student_titles = [item["title"] for item in aggregate(student)["items"]]
+    assert requirement_title in student_titles
+    assert teacher_restricted_title not in student_titles
+    assert student_restricted_title in student_titles
+
+    dean_titles = [item["title"] for item in aggregate(dean)["items"]]
+    assert requirement_title in dean_titles
+    assert teacher_restricted_title not in dean_titles
+    assert student_restricted_title not in dean_titles
+
+    keyword_data = aggregate(teacher, f"&keyword={requirement_title}")
+    assert [item["title"] for item in keyword_data["items"]] == [requirement_title]
+
+    current_status = next(
+        item["parse_status"]
+        for item in teacher_data["items"]
+        if item["title"] == requirement_title
+    )
+    status_data = aggregate(teacher, f"&parse_status={current_status}")
+    assert status_data["items"]
+    assert all(item["parse_status"] == current_status for item in status_data["items"])
+
+
+def test_repair_mojibake_filename() -> None:
+    from app.services.storage import _safe_filename
+
+    gbk_bytes = "PRD要点与实施规划.md".encode("gbk")
+    mojibake = gbk_bytes.decode("latin-1")
+    assert mojibake != "PRD要点与实施规划.md"
+    assert _safe_filename(mojibake) == "PRD要点与实施规划.md"
+
+    utf8_as_latin1 = "需求说明书.docx".encode("utf-8").decode("latin-1")
+    assert _safe_filename(utf8_as_latin1) == "需求说明书.docx"
+
+    assert _safe_filename("需求说明书.docx") == "需求说明书.docx"
+    assert _safe_filename("resume.pdf") == "resume.pdf"

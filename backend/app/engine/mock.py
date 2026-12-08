@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from collections.abc import Iterator
@@ -347,9 +348,90 @@ class MockRagFlowClient:
         inputs: dict[str, Any] | None = None,
         user_id: str | None = None,
         return_trace: bool = False,
+        read_timeout: float | None = None,
     ) -> ChatResult:
-        del agent_id, inputs, user_id, return_trace
-        return self.chat_completion(question=question, session_id=session_id, stream=stream)
+        del agent_id, user_id, return_trace, read_timeout
+        dataset_ids = _input_values(inputs, ("ds1", "ds2", "ds3"))
+        allowed = _input_material_ids(inputs)
+        chunks: list[RetrievedChunk] = []
+        if allowed is not None:
+            tokens = {
+                token
+                for token in re.findall(r"[a-zA-Z0-9]+", question.lower())
+                if len(token) > 1
+            }
+            for document in self.documents.values():
+                if dataset_ids and document.dataset_id not in dataset_ids:
+                    continue
+                if document.status != ParseStatus.READY:
+                    continue
+                meta = document.raw.get("meta_fields")
+                material_id = str((meta or {}).get("material_id", ""))
+                if material_id not in allowed:
+                    continue
+                text = self.contents.get(document.id, b"").decode("utf-8", errors="ignore")
+                if tokens and not any(token in text.lower() for token in tokens):
+                    continue
+                chunks.append(
+                    RetrievedChunk(
+                        chunk_id=uuid.uuid4().hex[:16],
+                        document_id=document.id,
+                        document_name=document.name,
+                        content=text[:600],
+                        similarity=0.9,
+                        dataset_id=document.dataset_id,
+                        raw={"mock": True},
+                    )
+                )
+        reference = {
+            "chunks": [
+                {
+                    "content": chunk.content,
+                    "document_id": chunk.document_id,
+                    "document_name": chunk.document_name,
+                    "similarity": chunk.similarity,
+                }
+                for chunk in chunks[:8]
+            ],
+            "total": len(chunks),
+            "mock": True,
+        }
+        answer = (
+            f"根据现有材料：{chunks[0].content[:200]}"
+            if chunks
+            else "现有材料中没有相关依据。"
+        )
+        return ChatResult(
+            answer=answer,
+            reference=reference,
+            session_id=session_id or uuid.uuid4().hex,
+            message_id=uuid.uuid4().hex,
+            raw={"mock": True},
+        )
+
+
+def _input_values(inputs: dict[str, Any] | None, names: tuple[str, ...]) -> list[str]:
+    values: list[str] = []
+    for name in names:
+        item = (inputs or {}).get(name)
+        value = item.get("value") if isinstance(item, dict) else item
+        if value:
+            values.append(str(value))
+    return values
+
+
+def _input_material_ids(inputs: dict[str, Any] | None) -> set[str] | None:
+    item = (inputs or {}).get("filter_value")
+    value = item.get("value") if isinstance(item, dict) else item
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = json.loads(value)
+    except ValueError:
+        return None
+    if not isinstance(parsed, list):
+        return None
+    return {str(part) for part in parsed}
 
 
 def _matches_metadata(

@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.redis_client import bump_authz_version
 from app.db.enums import Classification
 from app.db.models import DatasetMap
 
@@ -58,7 +59,29 @@ def ensure_project_datasets(
 
     # 同项目并发上传时只允许一个请求创建/映射数据集，避免三联数据集重复。
     with _project_lock(project_id):
-        mapping = _load_mapping(db, project_id)
+        # 切换 mock/真引擎后旧映射可能失效，先向引擎核实，查不到就丢弃重建。
+        mapping: dict[str, str] = {}
+        stale_removed = False
+        rows = list(
+            db.execute(
+                select(DatasetMap).where(DatasetMap.project_id == project_id)
+            ).scalars()
+        )
+        for row in rows:
+            if client.get_dataset(row.ragflow_dataset_id) is None:
+                logger.warning(
+                    "drop stale dataset mapping project=%s classification=%s id=%s",
+                    project_id,
+                    row.classification.value,
+                    row.ragflow_dataset_id,
+                )
+                db.delete(row)
+                stale_removed = True
+                continue
+            mapping[row.classification.value] = row.ragflow_dataset_id
+        if stale_removed:
+            db.commit()
+
         pending: list[DatasetMap] = []
         for classification in Classification:
             key = classification.value
@@ -73,6 +96,7 @@ def ensure_project_datasets(
                     name,
                     language="Chinese",
                     parser_id=get_settings().ragflow_default_parser,
+                    embedding_model=get_settings().ragflow_embedding_model or None,
                 )
                 if get_settings().ragflow_embedding_mode == "keyword-only":
                     client.configure_keyword_only(match.id)
@@ -101,6 +125,8 @@ def ensure_project_datasets(
                 db.rollback()
                 mapping = _load_mapping(db, project_id)
 
+        if pending or stale_removed:
+            bump_authz_version(project_id)
         return mapping
 
 

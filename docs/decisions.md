@@ -11,8 +11,16 @@
 - **背景**：RagFlow 不同版本端点与字段差异大；PRD 以 1.0 规范端点为准。
 - **决策**：
   1. 只锁定**单一镜像 tag**，记录 tag + digest，禁止 `latest`；写入 `.env` 的 `RAGFLOW_VERSION` 与部署文档。
-  2. Adapter 只实现 PRD 第 9 节的六类端点，不自造端点。
-  3. 兼容性九步作为 Adapter 的回归脚本：`backend/scripts/ragflow_nine_steps.py`。
+  2. Adapter 的生产调用只限六类能力，不自造端点：
+     - 数据集管理：`GET/POST/PUT/DELETE /api/v1/datasets`
+     - 文档上传与解析：`POST /api/v1/datasets/{dataset_id}/documents`
+     - 解析状态：`GET /api/v1/datasets/{dataset_id}/documents`
+     - 检索：`POST /api/v1/retrieval`
+     - 会话问答：`POST /api/v1/chat/completions`
+     - 智能体运行：`POST /api/v1/agents/chat/completions`
+  3. 文档族允许子操作：`POST /datasets/{id}/chunks` 触发解析、`PUT/DELETE /datasets/{id}/documents` 写元数据/替换旧版本；均视为第 2 类“文档上传与解析”的内部操作。
+  4. 生产禁止调用 `/api/v1/chats`、`/api/v1/system/healthz`；`/chats` 与 `apply-parser-config` 仅限测试/兼容性脚本使用。
+  5. 兼容性九步作为 Adapter 的回归脚本：`backend/scripts/ragflow_nine_steps.py`。
 - **锁定版本**：`infiniflow/ragflow:v1.0.0`，digest `sha256:ed8dff41a7530ed8fb037fe7479a7c535429d42fa8d00aec28b54bcbc056934d`，linux/amd64。
 - **后果**：若部署版本不支持六类端点，立即停止 Adapter 开发，由乙在 W1 内换 tag 或调整版本，不带着错误假设往前写。
 
@@ -88,7 +96,7 @@
 ## ADR-006 密级调整权限独立成函数
 
 - **状态**：已定（2026-11-24）
-- **决策**：新增 `material.classification.manage`（院长 `none` / 教师 `full` / 学生 `none`），不复用 `material.edit_archive` 的 `limited` 级别。
+- **决策**：新增 `material:classification:manage`（院长 `none` / 教师 `full` / 学生 `none`），不复用 `material:edit` 的 `limited` 级别。
 - **理由**：PRD 材料分级表明确“教师可在项目内调整”；院长管审批不改稿，学生无入口。独立函数让前端菜单与后端 `can()` 继续同源，上调理由写入 `audit_log.detail` 留痕。
 - **后果**：`contracts/permissions.json` 升至 `1.1.0`，甲需同步前端菜单开关；FR-05 不改表结构。
 
@@ -98,7 +106,8 @@
 
 - **状态**：已定（2026-11-24）
 - **状态迁移**：`uploaded --提交解析--> parsing --COMPLETED--> ready`；`parsing --FAILED/CANCEL--> failed`；`failed --reparse(第 3 次前)--> parsing`。`parsing` 时重复提交不再调用引擎，返回 `202 + engine_code=106`；`ready` 再解析返回 `40901`；`failed` 且重试≥3 返回 `40902`。
-- **接口口径**：`GET /materials/{id}/parse-status` 用 `material.view`，`POST /materials/{id}/reparse` 复用 `material.upload` 并要求上传人/项目教师，越权统一 `404`。引擎不可用（含 108/109/超时）时轮询返回 `503 + 50301`，不把材料误标 `failed`；真正的 102/103/5xx 才落 `failed + parse_error`。
+- **接口口径**：`GET /materials/{id}/parse-status` 用 `material:view`，`POST /materials/{id}/reparse` 复用 `material:upload` 并要求上传人/项目教师，越权统一 `404`。引擎不可用（含 108/109/超时）时轮询返回 `503 + 50301`，不把材料误标 `failed`；真正的 102/103/5xx 才落 `failed + parse_error`。
+- **对外取值**：内部枚举 `READY` 对外统一输出 `searchable`（P0 前端口径），入参也只接受 `searchable`；`uploaded/parsing/failed` 不变。
 - **重试上限**：`retry_count=3`，只统计人工重试；`progress` 由引擎实时值换算 0–100，不新增列。
 - **后果**：只有 `ready` 文档可进入检索白名单；甲的上传接口需调用 `ingest_material`，前端轮询按 `parse_status/can_reparse` 驱动按钮。
 
@@ -109,7 +118,7 @@
 - **状态**：已定（2026-11-25，真实引擎冒烟通过）
 - **检索范围**：W3 只做项目范围门槛，检索注入该项目全部三套数据集；密级白名单与引用二次校验留到 W4 FR-16。
 - **回答链路**：先检索并对 `ready` 材料做无依据判定（固定输出“现有材料中没有相关依据。”，不调用 LLM）；有依据时用引擎 chat assistant 流式回答，SSE 顺序 `meta → delta → citation → done`，引擎故障发 `error`（50301）并落 `degraded=true`。
-- **Citation 落库**：保存 `doc_id + chunk_no + snippet`（offset 引擎未给则为空），W3 统一 `verified=false`；`chunk_no` 是本次检索内同文档顺序号，不是引擎全局 chunk 编号。
+- **Citation 落库**：保存 `doc_id + chunk_no + snippet`（offset 引擎未给则为空）；W3 统一 `verified=false`，W5 起仅落库二次校验通过的片段并置 `verified=true`（见 ADR-010）。`chunk_no` 是本次检索内同文档顺序号，不是引擎全局 chunk 编号。
 - **引擎约束**：RagFlow 创建 chat assistant 时要求绑定数据集都已有解析文件；空数据集会返回 `102 doesn't own parsed file`，因此检索用三套数据集、助手只绑定存在 `ready` 材料的数据集。
 - **已知限制**：当前 `deepseek-v4-flash` 输出会带思考轨迹，W4 做提示词/模型收敛；回答流中断时保留已输出部分并标注“回答因知识服务异常中断”。
 
@@ -117,7 +126,7 @@
 
 ## ADR-009 问答检索改用文档级可见白名单
 
-- **状态**：已定（2026-12-01，真实引擎三角色验收通过）
+- **状态**：已定（2026-12-01，真实引擎三角色验收通过）；第 3 点与 `verified` 口径部分被 ADR-010 取代
 - **背景**：ADR-003 的数据集白名单无法表达 restricted 的上传人归属；ADR-004 的“生成后剔除并重答”会让模型先看到越权片段，且多一次 LLM 调用；元数据条件还依赖标签写入正确性。
 - **决策**：
   1. 授权事实源为平台 DB：检索前一次查出该项目 `parse_status=ready` 且带 `ragflow_doc_id` 的材料，按项目授权 ∩ 密级 ∩ 上传人归属计算文档级白名单；多角色逐文档取最严，全部服务端计算。
@@ -125,6 +134,19 @@
   3. 生成前二次校验：批量回查 DB 密级与授权，并强制 `document_id ∈ 白名单`；越权或非 ready 片段全部剔除，模型不会看到越权内容，因此不设“剔除后重答”，全被剔除时按无依据处理。
   4. 元数据标签继续写入引擎，作为防御纵深与回填依据，但不再作为问答权限的主判据；密级调整以 DB 为准即时生效。
 - **后果**：ADR-003 的“按密级注入数据集白名单”和 ADR-004 的“剔除并重答”不再执行，存在性隐藏（`404 + 40400`）与服务端交集原则保持不变；每轮问答多一次按项目索引查询，`document_ids` 已在 RagFlow v1.0.0 实测可过滤，大项目需关注列表长度与 P95；撤权因每轮重算即时生效，ADR-005 的版本缓存不再承担检索正确性。
+
+---
+
+## ADR-010 W5 问答收尾与检索范围缓存
+
+- **状态**：已定（2026-12-04）
+- **背景**：契约要求“二次校验失败剔除并重答，最多 1 次”；ADR-009 当时未设重答且 `verified=false`。FR-18 要求撤权 5 分钟内失效，ADR-005 只 bump 版本却未读版本，也未缓存检索范围。
+- **决策**：
+  1. 二次校验失败（白名单外/库内缺失/空片段/密级不可见）触发一次重新检索与校验；仍失败则保留可回答部分并追加缺失说明；重复片段不计入失败。落库引用统一 `verified=true`（仅二次校验通过的片段才会落库）。
+  2. 新增 `GET /messages/{message_id}/citations`，按会话可见性鉴权后返回引用列表。
+  3. 检索范围缓存（方案 B）：键 `authz:scope:{project_id}:{user_id}`，值 `{v, roles, datasets, docs}`，TTL 取 `authz_cache_ttl_seconds`（300s）。命中要求版本号与角色集合均一致；未命中或 Redis 不可用一律回源 DB 重算，Redis 只做加速，不承担正确性。
+  4. 版本 bump 统一在事务提交之后：角色调整、密级调整、数据集映射创建/自愈、材料上传/版本替换、解析转 `ready`。
+- **后果**：撤权对角色变化即时生效（每请求从 DB 重载角色，缓存角色比对不命中）；密级/文档变化由版本号立即失效，极端情况下旧缓存存活不超过 300s。Redis 故障时问答仍可用，仅多一次 DB 计算。
 
 ---
 

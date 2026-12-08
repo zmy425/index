@@ -57,8 +57,15 @@ class FakeEngine:
             items = [item for item in items if item.id == dataset_id]
         return items
 
-    def create_dataset(self, name, *, language="Chinese", parser_id=None, **kwargs):
-        dataset = DatasetInfo(id=uuid.uuid4().hex, name=name)
+    def get_dataset(self, dataset_id):
+        if self.dataset_failure is not None:
+            raise self.dataset_failure
+        return self.datasets.get(dataset_id)
+
+    def create_dataset(self, name, *, language="Chinese", parser_id=None, embedding_model=None, **kwargs):
+        dataset = DatasetInfo(
+            id=uuid.uuid4().hex, name=name, embedding_model=embedding_model or ""
+        )
         self.datasets[dataset.id] = dataset
         return dataset
 
@@ -222,6 +229,56 @@ def test_ingest_second_call_does_not_reupload_or_duplicate_mapping(client) -> No
             db.execute(select(DatasetMap).where(DatasetMap.project_id == material.project_id)).scalars()
         )
         assert len(rows) == 3
+    finally:
+        db.close()
+
+
+def test_ingest_passes_configured_embedding_model(client, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    material_id = _seed_material()
+    fake = FakeEngine()
+    monkeypatch.setattr(
+        "app.engine.datasets.get_settings",
+        lambda: SimpleNamespace(
+            ragflow_default_parser="general",
+            ragflow_embedding_mode="auto",
+            ragflow_embedding_model="probe-embedding@test",
+        ),
+    )
+    db, material = _loaded(material_id)
+    try:
+        ingest_material(db, material, b"hello", client=fake)
+        assert {dataset.embedding_model for dataset in fake.datasets.values()} == {
+            "probe-embedding@test"
+        }
+    finally:
+        db.close()
+
+
+def test_ingest_replaces_stale_engine_mappings(client) -> None:
+    material_id = _seed_material()
+    fake = FakeEngine()
+    db, material = _loaded(material_id)
+    try:
+        for classification in Classification:
+            db.add(
+                DatasetMap(
+                    project_id=material.project_id,
+                    classification=classification,
+                    ragflow_dataset_id=f"stale-{classification.value}",
+                )
+            )
+        db.commit()
+
+        ingest_material(db, material, b"hello", client=fake)
+
+        rows = list(
+            db.execute(select(DatasetMap).where(DatasetMap.project_id == material.project_id)).scalars()
+        )
+        assert len(rows) == 3
+        assert {row.ragflow_dataset_id for row in rows} == set(fake.datasets)
+        assert not any(row.ragflow_dataset_id.startswith("stale-") for row in rows)
     finally:
         db.close()
 
@@ -496,7 +553,7 @@ def test_parse_status_respects_visibility(client, api_data, monkeypatch) -> None
     )
     assert visible.status_code == 200
     payload = visible.json()["data"]
-    assert payload["parse_status"] == "ready"
+    assert payload["parse_status"] == "searchable"
     assert payload["progress"] == 100
     assert payload["can_reparse"] is False
 

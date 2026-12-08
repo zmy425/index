@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import json
+
+import httpx
+
 from app.db.enums import ParseStatus
-from app.engine.client import _normalize_chat_events
+from app.engine.client import RagFlowClient, _normalize_chat_events
 from app.engine.errors import EngineFailure, classify
 from app.engine.mock import MockRagFlowClient
 from app.engine.models import parse_status_from_engine
@@ -50,6 +54,17 @@ def test_chat_stream_drops_thinking_and_final_echo() -> None:
     assert output[-1]["final"] is True
 
 
+def test_chat_stream_drops_final_full_answer_echo() -> None:
+    events = [
+        {"answer": "答"},
+        {"answer": "案"},
+        {"answer": "答案", "final": True},
+    ]
+    output = list(_normalize_chat_events(iter(events)))
+    assert "".join(event.get("answer") or "" for event in output) == "答案"
+    assert output[-1]["final"] is True
+
+
 def test_chat_stream_strips_complete_inline_think_block() -> None:
     events = [
         {"answer": "<think>hidden</think>可见"},
@@ -78,6 +93,45 @@ def test_mock_engine_roundtrip() -> None:
 
     client.delete_datasets([dataset.id])
     assert client.list_datasets() == []
+
+
+def test_agent_chat_completion_unwraps_nested_payload() -> None:
+    captured: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={
+                "code": 0,
+                "data": {
+                    "session_id": "s1",
+                    "message_id": "m1",
+                    "data": {
+                        "content": "答案",
+                        "reference": {"chunks": [{"document_id": "d1"}], "total": 1},
+                    },
+                },
+            },
+        )
+
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    client = RagFlowClient("http://engine.local", "test-key", http_client=http)
+    result = client.agent_chat_completion(
+        "a1",
+        "问题",
+        inputs={"filter_value": {"value": '["1"]', "type": "line"}},
+        user_id="7",
+        read_timeout=5,
+    )
+    http.close()
+
+    assert result.answer == "答案"
+    assert result.reference["chunks"][0]["document_id"] == "d1"
+    assert result.session_id == "s1"
+    assert result.message_id == "m1"
+    assert captured["body"]["agent_id"] == "a1"
+    assert captured["body"]["inputs"]["filter_value"]["value"] == '["1"]'
 
 
 def test_mock_chat_assistant_returns_citation() -> None:

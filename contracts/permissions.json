@@ -1,6 +1,6 @@
 {
-  "version": "1.1.0",
-  "updated_at": "2026-11-24",
+  "version": "1.3.0",
+  "updated_at": "2026-12-08",
   "roles": ["principal", "teacher", "student"],
   "role_labels": {
     "principal": "院长",
@@ -12,108 +12,56 @@
     "limited": "仅本人或本项目范围",
     "none": "不开放入口"
   },
-  "functions": [
-    {
-      "code": "project.create",
-      "name": "发起项目立项",
-      "principal": "none",
-      "teacher": "full",
-      "student": "limited"
-    },
-    {
-      "code": "project.approve",
-      "name": "审批立项与结项",
-      "principal": "full",
-      "teacher": "none",
-      "student": "none"
-    },
-    {
-      "code": "project.members.manage",
-      "name": "项目成员与角色分配",
-      "principal": "full",
-      "teacher": "limited",
-      "student": "none"
-    },
-    {
-      "code": "material.upload",
-      "name": "上传项目材料",
-      "principal": "none",
-      "teacher": "full",
-      "student": "full"
-    },
-    {
-      "code": "material.view",
-      "name": "查看项目材料",
-      "principal": "full",
-      "teacher": "full",
-      "student": "limited"
-    },
-    {
-      "code": "material.edit_archive",
-      "name": "修改与归档材料",
-      "principal": "limited",
-      "teacher": "full",
-      "student": "none"
-    },
-    {
-      "code": "material.classification.manage",
-      "name": "调整材料密级",
-      "principal": "none",
-      "teacher": "full",
-      "student": "none"
-    },
-    {
-      "code": "analysis.create",
-      "name": "发起智能分析",
-      "principal": "full",
-      "teacher": "full",
-      "student": "limited"
-    },
-    {
-      "code": "assistant.configure",
-      "name": "配置项目问答助手",
-      "principal": "none",
-      "teacher": "full",
-      "student": "none"
-    },
-    {
-      "code": "chat.use",
-      "name": "使用智能问答",
-      "principal": "full",
-      "teacher": "full",
-      "student": "full"
-    },
-    {
-      "code": "chat.analysis.view",
-      "name": "查看会话与分析记录",
-      "principal": "limited",
-      "teacher": "limited",
-      "student": "limited"
-    },
-    {
-      "code": "audit.view",
-      "name": "查看审计记录",
-      "principal": "full",
-      "teacher": "none",
-      "student": "none"
-    },
-    {
-      "code": "admin.users.manage",
-      "name": "用户与全局角色管理",
-      "principal": "full",
-      "teacher": "none",
-      "student": "none"
-    }
+  "multiRoleStrategy": "strictest",
+  "notes": {
+    "project:create": "学生需已是有效项目成员；创建后为 draft 草稿，学生发起的项目必须指定教师导师（mentorId），导师确认后由导师提交审批（ADR-003）。",
+    "project:submit": "独立提交接口 POST /projects/{id}/submit：draft/rejected → pending。学生为 none；学生发起的项目由指导教师提交，教师本人项目由教师自己提交。",
+    "project:archive": "教师提交结项归档；院长审批结项仍走 project:approve。",
+    "member:manage": "教师仅管理所负责项目，且不能移除/降级自己。",
+    "material:classification:manage": "教师可在所负责项目内调整密级；上调需 reason 并写审计 detail。"
+  },
+  "actions": {
+    "project:view": { "principal": "full", "teacher": "full", "student": "limited" },
+    "project:create": { "principal": "none", "teacher": "full", "student": "limited" },
+    "project:edit": { "principal": "limited", "teacher": "full", "student": "limited" },
+    "project:submit": { "principal": "none", "teacher": "full", "student": "none" },
+    "project:approve": { "principal": "full", "teacher": "none", "student": "none" },
+    "project:archive": { "principal": "full", "teacher": "full", "student": "none" },
+    "member:manage": { "principal": "full", "teacher": "limited", "student": "none" },
+    "material:upload": { "principal": "none", "teacher": "full", "student": "full" },
+    "material:view": { "principal": "full", "teacher": "full", "student": "limited" },
+    "material:edit": { "principal": "limited", "teacher": "full", "student": "none" },
+    "material:classification:manage": { "principal": "none", "teacher": "full", "student": "none" },
+    "analysis:run": { "principal": "full", "teacher": "full", "student": "limited" },
+    "assistant:config": { "principal": "none", "teacher": "full", "student": "none" },
+    "qa:use": { "principal": "full", "teacher": "full", "student": "full" },
+    "record:view": { "principal": "limited", "teacher": "limited", "student": "limited" },
+    "audit:view": { "principal": "full", "teacher": "none", "student": "none" },
+    "admin:users:manage": { "principal": "full", "teacher": "none", "student": "none" }
+  },
+  "menus": [
+    { "key": "dashboard", "title": "工作台", "path": "/dashboard", "icon": "HomeFilled", "action": "project:view" },
+    { "key": "projects", "title": "项目管理", "path": "/projects", "icon": "Folder", "action": "project:view" },
+    { "key": "approvals", "title": "立项审批", "path": "/approvals", "icon": "Stamp", "action": "project:approve" },
+    { "key": "materials", "title": "材料库", "path": "/materials", "icon": "Files", "action": "material:view" },
+    { "key": "qa", "title": "智能问答", "path": "/qa", "icon": "ChatDotRound", "action": "qa:use" },
+    { "key": "analysis", "title": "分析报告", "path": "/analysis", "icon": "TrendCharts", "action": "analysis:run", "week": "W5" },
+    { "key": "roles", "title": "授权管理", "path": "/roles", "icon": "UserFilled", "action": "member:manage", "week": "W5" },
+    { "key": "audit", "title": "审计日志", "path": "/audit", "icon": "Document", "action": "audit:view", "week": "W5" }
   ],
   "scopes": {
-    "project.create.student": "仅可申报自己参与的项目，审批前仅申报人可见",
-    "project.members.manage.teacher": "仅所负责项目，且不能移除/降级自己",
-    "material.view.student": "本项目公开材料 + 本人上传的全部材料",
-    "material.view.principal": "本项目公开/项目内材料（受限材料仅教师可见）",
-    "material.edit_archive.principal": "仅参与归档/公开审批，不得改稿",
-    "material.classification.manage.teacher": "仅所负责项目；上调密级需 reason 并写审计 detail",
-    "analysis.create.student": "仅限本项目，结果不得含全院对比",
-    "chat.analysis.view": "学生仅本人；教师本项目全部；院长按审批/审计需要"
+    "project:view.student": "仅本人或已加入项目的可见信息",
+    "project:create.student": "需已是有效项目成员；创建为草稿，审批前仅申报人与指导教师可见",
+    "project:edit.student": "仅本人 draft/rejected 项目，审批中不可修改",
+    "project:submit.teacher": "学生发起的项目由指导教师提交；教师本人项目由教师自己提交，提交后进入 pending",
+    "project:archive.teacher": "仅所负责项目，提交结项前需满足齐备度要求",
+    "member:manage.teacher": "仅所负责项目，且不能移除/降级自己",
+    "material:view.student": "本项目公开材料 + 本人上传的全部材料",
+    "material:view.principal": "本项目公开/项目内材料（受限材料仅教师可见）",
+    "material:edit.principal": "仅参与归档/公开审批，不得改稿",
+    "material:classification:manage.teacher": "仅所负责项目；上调密级需 reason 并写审计 detail",
+    "analysis:run.student": "仅限本项目，结果不得含全院对比",
+    "record:view": "学生仅本人；教师本项目全部；院长按审批/审计需要"
   },
   "classification": {
     "levels": ["public", "project", "restricted"],
@@ -139,11 +87,5 @@
       "密级与角色同时生效时取更严的一方",
       "受限材料仅上传人与教师可见"
     ]
-  },
-  "notes": [
-    "多角色取严不叠加放宽",
-    "内容型资源越权统一 404 + 40400，不暴露存在性",
-    "前端菜单与后端 can() 必须读取同一份本文件",
-    "院长对受限材料的可见性为待确认口径，当前按 none 执行"
-  ]
+  }
 }

@@ -15,6 +15,18 @@ from app.core.config import get_settings
 from app.core.errors import ApiError, ErrorCode
 
 CHUNK_SIZE = 1024 * 1024
+ALLOWED_EXTENSIONS = {
+    ".csv",
+    ".doc",
+    ".docx",
+    ".md",
+    ".pdf",
+    ".ppt",
+    ".pptx",
+    ".txt",
+    ".xls",
+    ".xlsx",
+}
 
 
 @dataclass(frozen=True)
@@ -39,14 +51,37 @@ def path_for_key(storage_key: str) -> Path:
     return path
 
 
+def _repair_mojibake(name: str) -> str:
+    """还原被按 latin-1 解码的 UTF-8/GBK 文件名。
+
+    部分客户端（curl、PowerShell）按系统代码页发 multipart 头，Starlette 会
+    按 latin-1 解出乱码；这里把字符串还原成原始字节再试 UTF-8/GBK。已含中文的
+    名字说明解码正常，直接放行。
+    """
+    if any("\u4e00" <= ch <= "\u9fff" for ch in name):
+        return name
+    try:
+        raw = name.encode("latin-1")
+    except UnicodeEncodeError:
+        return name
+    for encoding in ("utf-8", "gbk"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return name
+
+
 def _safe_filename(filename: str | None) -> str:
-    name = Path(filename or "").name.strip()
+    name = Path(_repair_mojibake(filename or "")).name.strip()
     return name[:255] or "upload.bin"
 
 
 def save_upload(file: UploadFile, *, project_id: int) -> StoredFile:
     filename = _safe_filename(file.filename)
-    suffix = Path(filename).suffix[:16]
+    suffix = Path(filename).suffix[:16].lower()
+    if suffix not in ALLOWED_EXTENSIONS:
+        raise ApiError(ErrorCode.VALIDATION_ERROR, "不支持的文件类型")
     storage_key = f"materials/{project_id}/{uuid.uuid4().hex}{suffix}"
     path = path_for_key(storage_key)
     path.parent.mkdir(parents=True, exist_ok=True)

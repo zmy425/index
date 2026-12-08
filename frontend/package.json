@@ -1,0 +1,52 @@
+{
+  "name": "project-kb-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "学院项目团队智能化知识库平台 - 前端（W1 骨架：脚手架 / 登录 / 三角色 / 权限 / 立项审批）",
+  "scripts": {
+    "dev": "vite",
+    "dev:clean": "node scripts/clean-cache.mjs && vite",
+    "clean": "node scripts/clean-cache.mjs",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "vue-tsc --noEmit",
+    "gen:api": "openapi-typescript docs/openapi.yaml -o src/types/api.generated.ts",
+    "verify:w1": "node scripts/verify-w1.mjs",
+    "verify:w1:report": "node scripts/verify-w1.mjs --out=w1-report.json",
+    "verify:w2": "node scripts/verify-w2.mjs",
+    "verify:w2:report": "node scripts/verify-w2.mjs --out=w2-report.json",
+    "verify:w3": "node scripts/verify-w3.mjs",
+    "verify:w3:report": "node scripts/verify-w3.mjs --out=w3-report.json",
+    "verify:w4": "node scripts/verify-w4.mjs",
+    "verify:w4:report": "node scripts/verify-w4.mjs --out=w4-report.json",
+    "verify:sse": "node scripts/verify-qa-sse.mjs",
+    "verify:contract": "node scripts/verify-contract.mjs",
+    "verify:p0": "node scripts/verify-p0.mjs",
+    "verify:p0:8000": "node scripts/verify-p0.mjs --base=http://127.0.0.1:8000/api/v1",
+    "verify:e2e": "node scripts/e2e-real.mjs",
+    "audit:apis": "node scripts/audit-apis.mjs",
+    "audit:ui": "node scripts/audit-ui.mjs",
+    "verify:all": "node scripts/verify-contract.mjs && node scripts/verify-w1.mjs && node scripts/verify-w2.mjs && node scripts/verify-w3.mjs && node scripts/verify-w4.mjs",
+    "check": "vue-tsc --noEmit && node scripts/verify-contract.mjs && node scripts/verify-w1.mjs && node scripts/verify-w2.mjs && node scripts/verify-w3.mjs && node scripts/verify-w4.mjs && vite build",
+    "qa:stub": "node scripts/qa-sse-stub.mjs"
+  },
+  "dependencies": {
+    "@element-plus/icons-vue": "^2.3.1",
+    "axios": "^1.7.9",
+    "dayjs": "^1.11.13",
+    "element-plus": "^2.9.1",
+    "pinia": "^2.3.0",
+    "vue": "^3.5.13",
+    "vue-router": "^4.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "esbuild": "^0.28.2",
+    "openapi-typescript": "^7.13.0",
+    "typescript": "~5.6.3",
+    "vite": "^6.0.7",
+    "vue-tsc": "^2.1.10"
+  }
+}

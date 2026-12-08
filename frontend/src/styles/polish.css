@@ -1,0 +1,164 @@
+/* =============================================================================
+   视觉打磨层（2026-12-02）
+   在 index.css 的令牌之上做"整体上调一档"，不改任何业务样式：
+   1) 三级阴影，让卡片有真实层次；2) 表格从"后台感"变成"报表感"；
+   3) 数字统一等宽 + 负字距，读数更快；4) 标签圆角化、滚动条变细。
+   只写覆盖规则，不改原文件，出问题可以直接删掉这个文件和一行 import。
+   ========================================================================== */
+
+:root {
+  --kb-radius: 16px;
+  --kb-radius-sm: 11px;
+  --kb-radius-xs: 8px;
+
+  --kb-shadow-xs: 0 1px 2px rgba(78, 55, 32, 0.05);
+  --kb-shadow-sm: 0 2px 6px rgba(78, 55, 32, 0.06), 0 1px 2px rgba(78, 55, 32, 0.04);
+  --kb-shadow-md: 0 10px 26px rgba(78, 55, 32, 0.1);
+  --kb-shadow-lg: 0 20px 44px rgba(78, 55, 32, 0.14);
+
+  --kb-line: rgba(214, 197, 172, 0.7);
+  --kb-mono: 'SFMono-Regular', ui-monospace, 'JetBrains Mono', Consolas, monospace;
+}
+
+/* ---------------------------------------------------------------- 卡片 */
+.card {
+  border: 1px solid var(--kb-line);
+  border-radius: var(--kb-radius);
+  box-shadow: var(--kb-shadow-sm);
+  transition: box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.card:hover {
+  box-shadow: var(--kb-shadow-md);
+  border-color: var(--kb-border-strong);
+}
+
+.card-body {
+  padding: 20px 22px;
+}
+
+/* 卡片里的分区标题 */
+.section-head strong,
+.section-title {
+  font-size: 14.5px;
+  font-weight: 650;
+  letter-spacing: 0.2px;
+}
+
+/* ---------------------------------------------------------------- 页头 */
+.page-header h2 {
+  font-size: 22px;
+  font-weight: 680;
+  letter-spacing: 0.3px;
+}
+
+.page-header .sub {
+  font-size: 12.5px;
+  color: var(--kb-text-2);
+  opacity: 0.78;
+}
+
+/* ---------------------------------------------------------------- 数字 */
+.stat-value,
+.metric-value,
+.num {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+  letter-spacing: -0.02em;
+}
+
+/* ---------------------------------------------------------------- 表格 */
+.el-table {
+  --el-table-border-color: rgba(231, 219, 201, 0.85);
+  --el-table-header-bg-color: #faf5ec;
+  --el-table-row-hover-bg-color: rgba(194, 106, 63, 0.045);
+  font-variant-numeric: tabular-nums;
+}
+
+.el-table th.el-table__cell {
+  background: #faf5ec !important;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--kb-muted);
+  letter-spacing: 0.04em;
+  padding: 10px 0;
+}
+
+.el-table td.el-table__cell {
+  padding: 12px 0;
+}
+
+.el-table .cell {
+  line-height: 1.65;
+}
+
+.el-table__inner-wrapper::before {
+  display: none;
+}
+
+/* 去掉斑马纹的灰，改成非常浅的暖色，避免"Excel 感" */
+.el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell {
+  background: #fdfaf5;
+}
+
+/* ---------------------------------------------------------------- 标签与按钮 */
+.el-tag {
+  border-radius: 999px;
+  padding: 0 9px;
+  font-weight: 500;
+}
+
+.el-button {
+  font-weight: 500;
+}
+
+.el-button--primary {
+  box-shadow: 0 2px 8px rgba(194, 106, 63, 0.24);
+}
+
+/* ---------------------------------------------------------------- 滚动条 */
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #ddcdb6;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #cbb79a;
+  background-clip: content-box;
+}
+
+/* ---------------------------------------------------------------- 通用小件 */
+.kb-panel-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.kb-divider {
+  height: 1px;
+  background: var(--kb-line);
+  margin: 14px 0;
+}
+
+.kb-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(194, 106, 63, 0.12);
+  overflow: hidden;
+}
+
+.kb-progress > i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #d98a5f, #a8542f);
+}

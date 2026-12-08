@@ -26,9 +26,9 @@ from tests.conftest import auth_header, login
 
 def test_policy_declares_classification_manage() -> None:
     policy = get_policy()
-    assert policy.strictest_level(["teacher"], "material.classification.manage") == "full"
-    assert not policy.can(["principal"], "material.classification.manage")
-    assert not policy.can(["student"], "material.classification.manage")
+    assert policy.strictest_level(["teacher"], "material:classification:manage") == "full"
+    assert not policy.can(["principal"], "material:classification:manage")
+    assert not policy.can(["student"], "material:classification:manage")
 
 
 def test_upload_uses_type_default() -> None:
@@ -207,7 +207,7 @@ def test_teacher_escalation_requires_reason_then_writes_audit(client, fr05_data)
             select(AuditLog)
             .where(
                 AuditLog.target_id == str(material_id),
-                AuditLog.action == "material.classification.escalate",
+                AuditLog.action == "material.classification.update",
             )
             .order_by(AuditLog.id.desc())
         ).scalars().first()

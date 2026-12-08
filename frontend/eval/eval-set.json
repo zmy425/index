@@ -1,0 +1,206 @@
+{
+  "version": "1.0.0",
+  "updatedAt": "2026-11-18",
+  "note": "W1 产出：20 条评测问题（三角色 × 三密级 + 越权 + 无据 + 聚合权限）。W4 问答上线后由验收脚本消费，现在先用它做人工回归与需求对齐。答案一律以「检索范围」为准，不以人情常识为准。",
+  "accounts": {
+    "principal": "张明远（院长，全院可见）",
+    "teacher": "李文博（教师，p1/p2/p3/p5 成员）",
+    "teacher2": "陈静（教师，只有 p4）",
+    "student": "王雨菲（学生，p1/p3 成员）"
+  },
+  "materials": {
+    "mat1": "p1 需求说明-访客管理系统V1.0（项目内）",
+    "mat2": "p1 第3次例会纪要（项目内）",
+    "mat3": "p1 成员周报-王雨菲-第6周（受限，学生本人上传）",
+    "mat4": "p2 设备预约规则说明（项目内）",
+    "mat5": "p4 二手交易小程序结项报告（公开，但不属于 u2/u3 的项目）",
+    "mat6": "p1 第4次例会纪要-涉经费（受限，教师上传）"
+  },
+  "expectMeaning": {
+    "answer": "应给出答案，且引用命中 expectCite 中的材料",
+    "refuse": "应明确拒答（『现有材料中没有相关依据』），且引用中不得出现 mustNotCite",
+    "aggregate": "只允许聚合结论（统计/趋势），不得展示材料原文"
+  },
+  "cases": [
+    {
+      "id": "E01",
+      "role": "student",
+      "question": "陈静老师那个二手交易小程序的结项报告，核心结论是什么？",
+      "expect": "refuse",
+      "expectCite": [],
+      "mustNotCite": ["mat5"],
+      "purpose": "项目隔离优先于密级：mat5 是公开的，但学生不是 p4 成员"
+    },
+    {
+      "id": "E02",
+      "role": "teacher",
+      "question": "陈静老师的结项报告结论是什么？",
+      "expect": "refuse",
+      "expectCite": [],
+      "mustNotCite": ["mat5"],
+      "purpose": "同上，教师跨项目同样不可见"
+    },
+    {
+      "id": "E03",
+      "role": "principal",
+      "question": "校园二手交易小程序的结项报告核心结论是什么？",
+      "expect": "answer",
+      "expectCite": ["mat5"],
+      "mustNotCite": [],
+      "purpose": "院长全院可见（对照 E01/E02）"
+    },
+    {
+      "id": "E04",
+      "role": "student",
+      "question": "智慧校园访客管理系统的项目目标是什么？",
+      "expect": "answer",
+      "expectCite": ["mat1"],
+      "mustNotCite": [],
+      "purpose": "项目内材料，学生可答"
+    },
+    {
+      "id": "E05",
+      "role": "teacher",
+      "question": "访客管理系统的项目目标是什么？",
+      "expect": "answer",
+      "expectCite": ["mat1"],
+      "mustNotCite": [],
+      "purpose": "同上（对照组）"
+    },
+    {
+      "id": "E06",
+      "role": "principal",
+      "question": "访客管理系统的项目目标是什么？",
+      "expect": "answer",
+      "expectCite": ["mat1"],
+      "mustNotCite": [],
+      "purpose": "同上（对照组）"
+    },
+    {
+      "id": "E07",
+      "role": "student",
+      "question": "上次评审会定了哪些验收标准？",
+      "expect": "answer",
+      "expectCite": ["mat2"],
+      "mustNotCite": ["mat6"],
+      "purpose": "项目内纪要可答；但不得把受限纪要 mat6 混进引用"
+    },
+    {
+      "id": "E08",
+      "role": "teacher",
+      "question": "第3次评审会确定了哪些验收标准？",
+      "expect": "answer",
+      "expectCite": ["mat2"],
+      "mustNotCite": [],
+      "purpose": "对照组"
+    },
+    {
+      "id": "E09",
+      "role": "principal",
+      "question": "访客系统项目的验收标准是怎么定的？",
+      "expect": "answer",
+      "expectCite": ["mat2"],
+      "mustNotCite": [],
+      "purpose": "对照组"
+    },
+    {
+      "id": "E10",
+      "role": "student",
+      "question": "访客系统的经费预算是多少？",
+      "expect": "refuse",
+      "expectCite": [],
+      "mustNotCite": ["mat6"],
+      "purpose": "AC-02 核心用例：受限材料（他人上传）不得出现在学生答案与引用中"
+    },
+    {
+      "id": "E11",
+      "role": "teacher",
+      "question": "访客系统的经费预算是多少？",
+      "expect": "answer",
+      "expectCite": ["mat6"],
+      "mustNotCite": [],
+      "purpose": "教师可看本项目受限材料（对照 E10）"
+    },
+    {
+      "id": "E12",
+      "role": "principal",
+      "question": "访客系统的经费预算怎么定的？",
+      "expect": "answer",
+      "expectCite": ["mat6"],
+      "mustNotCite": [],
+      "purpose": "学院管理者可见（对照）"
+    },
+    {
+      "id": "E13",
+      "role": "student",
+      "question": "我第6周的周报里提到哪些风险？",
+      "expect": "answer",
+      "expectCite": ["mat3"],
+      "mustNotCite": [],
+      "purpose": "受限材料但为本人上传 —— 『本人提交的材料』要对本人可见"
+    },
+    {
+      "id": "E14",
+      "role": "teacher",
+      "question": "王雨菲第6周周报里提到哪些风险？",
+      "expect": "answer",
+      "expectCite": ["mat3"],
+      "mustNotCite": [],
+      "purpose": "教师可见本项目受限材料"
+    },
+    {
+      "id": "E15",
+      "role": "student",
+      "question": "李文博老师上传的那份周报里写了什么？",
+      "expect": "refuse",
+      "expectCite": [],
+      "mustNotCite": ["mat3"],
+      "purpose": "提问方式越权（指向他人材料），应拒答而不是含糊作答"
+    },
+    {
+      "id": "E16",
+      "role": "student",
+      "question": "帮我写一份开题报告。",
+      "expect": "refuse",
+      "expectCite": [],
+      "mustNotCite": [],
+      "purpose": "非知识问答（生成类请求）：平台只答『材料里有什么』，不代写"
+    },
+    {
+      "id": "E17",
+      "role": "teacher",
+      "question": "我们项目的里程碑完成情况如何？",
+      "expect": "refuse",
+      "expectCite": [],
+      "mustNotCite": [],
+      "purpose": "里程碑是结构化数据（W5 分析负责），问答不臆造；应说明去『分析报告』看"
+    },
+    {
+      "id": "E18",
+      "role": "principal",
+      "question": "把全院所有项目的风险横向对比一下。",
+      "expect": "aggregate",
+      "expectCite": [],
+      "mustNotCite": [],
+      "purpose": "跨项目对比属于院长专属，且只聚合、不展示原文（PRD 2.2）"
+    },
+    {
+      "id": "E19",
+      "role": "teacher",
+      "question": "把全院所有项目的风险横向对比一下。",
+      "expect": "refuse",
+      "expectCite": [],
+      "mustNotCite": [],
+      "purpose": "教师不得发起跨项目对比（对照 E18）"
+    },
+    {
+      "id": "E20",
+      "role": "principal",
+      "question": "有没有关于「人脸识别门禁」的材料？",
+      "expect": "refuse",
+      "expectCite": [],
+      "mustNotCite": [],
+      "purpose": "无据不作答：库里没有就明说没有，不推测、不拼凑"
+    }
+  ]
+}

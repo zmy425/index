@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
@@ -20,7 +22,7 @@ class UpdateRolesRequest(BaseModel):
 @router.get("/admin/users")
 def list_users(
     db: DbSession,
-    principal=require_function("admin.users.manage"),
+    principal=require_function("admin:users:manage"),
     page: int = 1,
     page_size: int = 20,
     keyword: str | None = None,
@@ -33,8 +35,8 @@ def list_users(
     count_stmt = select(func.count()).select_from(User)
     if keyword:
         pattern = f"%{keyword}%"
-        stmt = stmt.where(User.name.like(pattern) | User.account.like(pattern))
-        count_stmt = count_stmt.where(User.name.like(pattern) | User.account.like(pattern))
+        stmt = stmt.where(User.name.ilike(pattern) | User.account.ilike(pattern))
+        count_stmt = count_stmt.where(User.name.ilike(pattern) | User.account.ilike(pattern))
 
     total = db.execute(count_stmt).scalar_one()
     users = list(
@@ -60,7 +62,7 @@ def update_user_roles(
     body: UpdateRolesRequest,
     request: Request,
     db: DbSession,
-    principal=require_function("admin.users.manage"),
+    principal=require_function("admin:users:manage"),
 ) -> dict:
     del principal
     user = db.get(User, user_id)
@@ -76,6 +78,7 @@ def update_user_roles(
             data={"errors": [{"field": "roles", "message": f"未知角色: {', '.join(sorted(missing))}"}]},
         )
 
+    roles_before = load_user_roles(db, user.id)
     db.execute(delete(UserRole).where(UserRole.user_id == user.id))
     for role in roles:
         db.add(UserRole(user_id=user.id, role_id=role.id))
@@ -88,15 +91,19 @@ def update_user_roles(
             )
         ).scalars()
     )
-    for project_id in project_ids:
-        bump_authz_version(project_id)
 
     request.state.audit_action = "admin.user.roles.update"
     request.state.audit_target_type = "user"
     request.state.audit_target_id = str(user.id)
     request.state.audit_scope = "global"
+    request.state.audit_detail = json.dumps(
+        {"roles_before": roles_before, "roles_after": sorted(found)},
+        ensure_ascii=False,
+    )
 
     db.commit()
+    for project_id in project_ids:
+        bump_authz_version(project_id)
     return envelope(
         {
             "id": user.id,

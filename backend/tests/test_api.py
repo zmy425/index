@@ -33,9 +33,9 @@ def test_permissions_shared_source(client) -> None:
     assert response.status_code == 200
     data = response.json()["data"]
     assert data["version"] == get_policy().version
-    codes = {item["code"] for item in data["functions"]}
-    assert "material.edit_archive" in codes
-    assert "admin.users.manage" in codes
+    codes = set(data["actions"])
+    assert "material:edit" in codes
+    assert "admin:users:manage" in codes
 
 
 def test_student_cannot_admin(client) -> None:

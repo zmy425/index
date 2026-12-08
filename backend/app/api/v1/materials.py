@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from fastapi import (
     APIRouter,
@@ -17,8 +18,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.api.deps import DbSession, require_function
+from app.core.audit import client_ip, write_audit
+from app.core.context import get_request_id
 from app.core.errors import ApiError, ErrorCode
 from app.core.responses import envelope
+from app.core.redis_client import bump_authz_version
+from app.db.enums import AuditResult
 from app.db.models import Material, MaterialVersion
 from app.engine.errors import EngineBusyError, EngineFailure
 from app.engine.factory import get_engine_client
@@ -36,6 +41,7 @@ from app.services.materials import (
     get_material,
     ingest_material_job,
     list_materials,
+    list_materials_across_projects,
     list_versions,
     material_payload,
     readiness,
@@ -46,6 +52,16 @@ from app.services.materials import (
 from app.services.storage import parse_download_token, path_for_key
 
 router = APIRouter(tags=["material"])
+
+# 浏览器可直接内嵌渲染的格式；按扩展名判断，历史数据的 mime_type 多为 octet-stream
+_PREVIEW_MEDIA_TYPES = {
+    "pdf": "application/pdf",
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "txt": "text/plain",
+    "md": "text/plain",
+}
 
 
 class ClassificationUpdateRequest(BaseModel):
@@ -59,7 +75,7 @@ def update_material_classification(
     body: ClassificationUpdateRequest,
     request: Request,
     db: DbSession,
-    principal=require_function("material.classification.manage"),
+    principal=require_function("material:classification:manage"),
 ) -> dict:
     material = db.get(Material, material_id)
     if material is None or not is_project_teacher(db, principal.user.id, material.project_id):
@@ -92,11 +108,10 @@ def update_material_classification(
             if hasattr(engine, "close"):
                 engine.close()
 
-    if decision.escalated:
-        request.state.audit_action = "material.classification.escalate"
     request.state.audit_detail = classification_audit_detail(previous, decision)
 
     db.commit()
+    bump_authz_version(material.project_id)
     return envelope(material_payload(db, material))
 
 
@@ -104,7 +119,7 @@ def update_material_classification(
 def get_material_parse_status(
     material_id: int,
     db: DbSession,
-    principal=require_function("material.view"),
+    principal=require_function("material:view"),
 ) -> dict:
     material = db.get(Material, material_id)
     if material is None:
@@ -120,7 +135,7 @@ def retry_material_parse(
     material_id: int,
     request: Request,
     db: DbSession,
-    principal=require_function("material.upload"),
+    principal=require_function("material:upload"),
 ) -> dict:
     material = db.get(Material, material_id)
     if material is None:
@@ -152,9 +167,9 @@ def retry_material_parse(
 def list_project_materials(
     project_id: int,
     db: DbSession,
-    principal=require_function("material.view"),
+    principal=require_function("material:view"),
     page: int = 1,
-    page_size: int = 20,
+    page_size: int = 10,
     material_type: str | None = Query(default=None, alias="type"),
     classification: str | None = None,
     parse_status: str | None = None,
@@ -169,6 +184,33 @@ def list_project_materials(
             material_type=material_type,
             classification=classification,
             parse_status=parse_status,
+        )
+    )
+
+
+@router.get("/materials")
+def list_all_materials(
+    db: DbSession,
+    principal=require_function("material:view"),
+    page: int = 1,
+    page_size: int = 10,
+    project_id: int | None = None,
+    material_type: str | None = Query(default=None, alias="type"),
+    classification: str | None = None,
+    parse_status: str | None = None,
+    keyword: str | None = None,
+) -> dict:
+    return envelope(
+        list_materials_across_projects(
+            db,
+            principal,
+            page=page,
+            page_size=page_size,
+            project_id=project_id,
+            material_type=material_type,
+            classification=classification,
+            parse_status=parse_status,
+            keyword=keyword,
         )
     )
 
@@ -190,7 +232,7 @@ def upload_project_material(
         alias="Idempotency-Key",
         max_length=64,
     ),
-    principal=require_function("material.upload"),
+    principal=require_function("material:upload"),
 ) -> dict:
     del note
     material, decision, created = upload_material(
@@ -206,6 +248,7 @@ def upload_project_material(
     )
     if created:
         background_tasks.add_task(ingest_material_job, material.id)
+        bump_authz_version(material.project_id)
     request.state.audit_target_type = "material"
     request.state.audit_target_id = str(material.id)
     request.state.audit_scope = f"project:{project_id}"
@@ -215,7 +258,9 @@ def upload_project_material(
 
 
 @router.get("/materials/download/{token}")
-def download_material_file(token: str, db: DbSession) -> FileResponse:
+def download_material_file(
+    token: str, db: DbSession, inline: bool = False
+) -> FileResponse:
     material_id, version_no = parse_download_token(token)
     material = db.get(Material, material_id)
     if material is None:
@@ -240,6 +285,19 @@ def download_material_file(token: str, db: DbSession) -> FileResponse:
     path = path_for_key(storage_key)
     if not path.is_file():
         raise ApiError(ErrorCode.NOT_FOUND_OR_DENIED)
+    preview_type = (
+        _PREVIEW_MEDIA_TYPES.get(Path(filename).suffix.lstrip(".").lower())
+        if inline
+        else None
+    )
+    if preview_type:
+        return FileResponse(
+            path,
+            filename=filename,
+            media_type=preview_type,
+            content_disposition_type="inline",
+            headers={"X-Content-Type-Options": "nosniff"},
+        )
     return FileResponse(path, filename=filename, media_type=mime_type)
 
 
@@ -247,7 +305,7 @@ def download_material_file(token: str, db: DbSession) -> FileResponse:
 def get_material_detail(
     material_id: int,
     db: DbSession,
-    principal=require_function("material.view"),
+    principal=require_function("material:view"),
 ) -> dict:
     material = get_material(db, principal, material_id)
     return envelope(material_payload(db, material))
@@ -257,7 +315,7 @@ def get_material_detail(
 def list_material_versions(
     material_id: int,
     db: DbSession,
-    principal=require_function("material.view"),
+    principal=require_function("material:view"),
 ) -> dict:
     return envelope(list_versions(db, principal, material_id))
 
@@ -270,7 +328,7 @@ def upload_material_version(
     db: DbSession,
     file: UploadFile = File(...),
     note: str | None = Form(default=None),
-    principal=require_function("material.upload"),
+    principal=require_function("material:upload"),
 ) -> dict:
     del note
     material, version, old_doc_id, old_dataset_id = upload_version(
@@ -285,6 +343,7 @@ def upload_material_version(
         old_doc_id=old_doc_id,
         old_dataset_id=old_dataset_id,
     )
+    bump_authz_version(material.project_id)
     request.state.audit_target_type = "material"
     request.state.audit_target_id = str(material.id)
     request.state.audit_scope = f"project:{material.project_id}"
@@ -301,24 +360,36 @@ def download_material(
     material_id: int,
     request: Request,
     db: DbSession,
-    principal=require_function("material.view"),
+    principal=require_function("material:view"),
     version_no: int | None = None,
 ) -> dict:
-    return envelope(
-        download_payload(
-            db,
-            request,
-            principal,
-            material_id,
-            version_no=version_no,
-        )
+    payload = download_payload(
+        db,
+        request,
+        principal,
+        material_id,
+        version_no=version_no,
     )
+    material = db.get(Material, material_id)
+    write_audit(
+        db,
+        actor_id=principal.user.id,
+        action="material.download",
+        result=AuditResult.SUCCESS,
+        request_id=get_request_id(),
+        target_type="material",
+        target_id=str(material_id),
+        scope=f"project:{material.project_id}" if material is not None else None,
+        ip=client_ip(request),
+        detail=json.dumps({"version_no": version_no}, ensure_ascii=False),
+    )
+    return envelope(payload)
 
 
 @router.get("/projects/{project_id}/readiness")
 def get_project_readiness(
     project_id: int,
     db: DbSession,
-    principal=require_function("material.view"),
+    principal=require_function("material:view"),
 ) -> dict:
     return envelope(readiness(db, principal, project_id))

@@ -32,6 +32,9 @@ class Settings(BaseSettings):
 
     database_url: str = f"sqlite:///{(BACKEND_DIR / 'kb_dev.db').as_posix()}"
     redis_url: str = "redis://localhost:6379/0"
+    redis_socket_connect_timeout_seconds: float = 0.5
+    redis_socket_timeout_seconds: float = 1.0
+    redis_retry_seconds: float = 30.0
 
     ragflow_version: str = "CHANGE_ME"
     ragflow_base_url: str = "http://localhost:9380"
@@ -44,6 +47,11 @@ class Settings(BaseSettings):
     ragflow_alt_api_key: str = ""
     ragflow_default_parser: str = "general"
     ragflow_embedding_mode: str = "auto"
+    ragflow_embedding_model: str = ""
+    ragflow_agent_id: str = ""
+    ragflow_agent_timeout_read_seconds: int = 120
+    ragflow_analysis_agent_id: str = ""
+    ragflow_analysis_timeout_read_seconds: int = 120
     vault_master_key: str = ""
 
     authz_version_key_prefix: str = "authz:ver:"

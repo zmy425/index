@@ -29,6 +29,7 @@ class ProjectStage(str, Enum):
 
 
 class ProjectStatus(str, Enum):
+    DRAFT = "draft"
     PENDING = "pending"
     ACTIVE = "active"
     REJECTED = "rejected"
@@ -77,7 +78,7 @@ class Classification(str, Enum):
 class ParseStatus(str, Enum):
     UPLOADED = "uploaded"
     PARSING = "parsing"
-    READY = "ready"
+    READY = "searchable"
     FAILED = "failed"
 
 

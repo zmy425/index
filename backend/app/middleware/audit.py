@@ -6,7 +6,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 
-from app.core.audit import write_audit
+from app.core.audit import client_ip, write_audit
 from app.core.context import get_request_id
 from app.core.security import try_decode_access_token
 from app.db.enums import AuditResult
@@ -44,8 +44,7 @@ class AuditMiddleware(BaseHTTPMiddleware):
                 result = AuditResult.FAILED
 
             action = getattr(request.state, "audit_action", None) or f"{request.method} {request.url.path}"
-            forwarded = request.headers.get("X-Forwarded-For")
-            ip = forwarded.split(",")[0].strip() if forwarded else (request.client.host if request.client else None)
+            ip = client_ip(request)
 
             def persist() -> None:
                 db = SessionLocal()

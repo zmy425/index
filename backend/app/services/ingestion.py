@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError, ErrorCode
+from app.core.redis_client import bump_authz_version
+from app.core.time_utils import isoformat_cst
 from app.db.enums import ParseStatus
 from app.db.models import Material
 from app.engine.datasets import ensure_project_datasets
@@ -182,6 +184,8 @@ def refresh_parse_status(db: Session, material: Material, *, client=None) -> Par
         material.parse_error = None
 
     db.commit()
+    if material.parse_status == ParseStatus.READY:
+        bump_authz_version(material.project_id)
     return ParseSnapshot(material, progress)
 
 
@@ -244,5 +248,5 @@ def snapshot_payload(snapshot: ParseSnapshot) -> dict:
         "error_message": material.parse_error,
         "retry_count": material.retry_count,
         "can_reparse": can_reparse(material),
-        "updated_at": material.updated_at.isoformat() if material.updated_at else None,
+        "updated_at": isoformat_cst(material.updated_at),
     }

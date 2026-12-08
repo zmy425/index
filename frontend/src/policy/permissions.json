@@ -1,0 +1,37 @@
+{
+  "version": "1.0.0",
+  "note": "来源 PRD 2.3 权限矩阵。grant 取值 none/limited/full；前端只做入口与按钮可见性，最终判定在乙的服务端策略层。",
+  "multiRoleStrategy": "strictest",
+  "notes": {
+    "project:create": "学生为受限：可以发起并编辑草稿，但必须指定指导教师（mentorId），且不能自主提交审批。",
+    "project:submit": "学生为 none：学生发起的项目由指导教师确认并提交（教师本人项目由教师自己提交）。见 docs/decisions.md ADR-003。"
+  },
+  "actions": {
+    "project:view": { "principal": "full", "teacher": "full", "student": "limited" },
+    "project:create": { "principal": "none", "teacher": "full", "student": "limited" },
+    "project:edit": { "principal": "limited", "teacher": "full", "student": "limited" },
+    "project:submit": { "principal": "none", "teacher": "full", "student": "none" },
+    "project:approve": { "principal": "full", "teacher": "none", "student": "none" },
+    "project:archive": { "principal": "full", "teacher": "full", "student": "none" },
+    "member:manage": { "principal": "full", "teacher": "limited", "student": "none" },
+    "material:upload": { "principal": "none", "teacher": "full", "student": "full" },
+    "material:view": { "principal": "full", "teacher": "full", "student": "limited" },
+    "material:edit": { "principal": "limited", "teacher": "full", "student": "none" },
+    "material:classification:manage": { "principal": "none", "teacher": "full", "student": "none" },
+    "analysis:run": { "principal": "full", "teacher": "full", "student": "limited" },
+    "assistant:config": { "principal": "none", "teacher": "full", "student": "none" },
+    "qa:use": { "principal": "full", "teacher": "full", "student": "full" },
+    "record:view": { "principal": "limited", "teacher": "limited", "student": "limited" },
+    "audit:view": { "principal": "full", "teacher": "none", "student": "none" }
+  },
+  "menus": [
+    { "key": "dashboard", "title": "工作台", "path": "/dashboard", "icon": "HomeFilled", "action": "project:view" },
+    { "key": "projects", "title": "项目管理", "path": "/projects", "icon": "Folder", "action": "project:view" },
+    { "key": "approvals", "title": "立项审批", "path": "/approvals", "icon": "Stamp", "action": "project:approve" },
+    { "key": "materials", "title": "材料库", "path": "/materials", "icon": "Files", "action": "material:view" },
+    { "key": "qa", "title": "智能问答", "path": "/qa", "icon": "ChatDotRound", "action": "qa:use" },
+    { "key": "analysis", "title": "分析报告", "path": "/analysis", "icon": "TrendCharts", "action": "analysis:run" },
+    { "key": "roles", "title": "授权管理", "path": "/roles", "icon": "UserFilled", "action": "member:manage" },
+    { "key": "audit", "title": "审计日志", "path": "/audit", "icon": "Document", "action": "audit:view" }
+  ]
+}

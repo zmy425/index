@@ -75,7 +75,7 @@
 
 | code | HTTP | 名称 | 触发场景 |
 |---|---|---|---|
-| 40001 | 400 | `CLASSIFICATION_REQUIRED` | 类型无法映射默认密级且用户未选择，**未定级不得入库** |
+| 40001 | 400 | `CLASSIFICATION_REQUIRED` / `REQUIRED_FIELD` | 必填字段缺失：类型无法映射默认密级且未选择（未定级不得入库），或院长驳回时未填审批意见 |
 | 40002 | 400 | `CLASSIFICATION_INVALID` | 密级不在 `public/project/restricted` 内 |
 | 40003 | 400 | `CLASSIFICATION_ESCALATION_REASON_REQUIRED` | 上调密级但未填理由（需留痕） |
 
@@ -183,3 +183,4 @@ HTTP/1.1 503 Service Unavailable
 |---|---|---|---|
 | v1.0 | 2026-11-18 | 首版：认证/授权/密级/上游故障/引擎码映射 | 乙 |
 | v1.1 | 2026-11-27 | 随 openapi 1.1.0：新增项目编辑 `PATCH /projects/{project_id}`（复用 40300/40400/40901/42200）与 Citation 可选定位字段 `page_no/positions`；业务码无新增 | 乙 |
+| v1.2 | 2026-12-02 | 随 openapi 1.2.0：审批驳回未填意见统一返回 40001；解析状态对外使用 searchable；权限码改为 actions 冒号命名 | 乙 |

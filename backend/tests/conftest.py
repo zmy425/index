@@ -15,6 +15,8 @@ os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB.as_posix()}"
 os.environ["STORAGE_DIR"] = str(TEST_STORAGE)
 os.environ["JWT_SECRET"] = "test-secret-do-not-use-in-prod"
 os.environ["RAGFLOW_MOCK"] = "1"
+# 本机 .env 可能开着全局 agent；用例默认走经典链路，agent 由 _enable_agent(project) 显式开启
+os.environ["RAGFLOW_AGENT_ID"] = ""
 os.environ["REDIS_URL"] = "redis://127.0.0.1:1/0"
 
 

@@ -28,3 +28,14 @@ uploads/
 # RagFlow local deployment
 infra/ragflow/ragflow-logs/
 infra/ragflow/local-accounts.md
+
+# Frontend build/deps
+frontend/node_modules/
+frontend/node_modules.broken-*/
+frontend/dist/
+frontend/*.tsbuildinfo
+
+# Runtime storage and local backups
+backend/storage/
+backend/.cleanup-backup-*/
+*.zip

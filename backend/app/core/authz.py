@@ -28,27 +28,27 @@ class PermissionEntry:
 class Policy:
     def __init__(self, document: dict) -> None:
         self.version: str = document.get("version", "0")
-        self.functions: dict[str, PermissionEntry] = {}
-        for item in document.get("functions", []):
-            self.functions[item["code"]] = PermissionEntry(
-                code=item["code"],
-                name=item.get("name", item["code"]),
+        self.actions: dict[str, PermissionEntry] = {}
+        for code, item in document.get("actions", {}).items():
+            self.actions[code] = PermissionEntry(
+                code=code,
+                name=item.get("name", code),
                 levels={role: item.get(role, "none") for role in ROLES},
             )
         self.document = document
 
-    def strictest_level(self, roles: Iterable[str], function_code: str) -> str:
-        entry = self.functions.get(function_code)
+    def strictest_level(self, roles: Iterable[str], action_code: str) -> str:
+        entry = self.actions.get(action_code)
         if entry is None:
-            logger.warning("permission function not declared: %s", function_code)
+            logger.warning("permission action not declared: %s", action_code)
             return "none"
         role_list = [r for r in roles if r in ROLES]
         if not role_list:
             return "none"
         return min((entry.level_for(r) for r in role_list), key=lambda level: LEVEL_ORDER[level])
 
-    def can(self, roles: Iterable[str], function_code: str) -> bool:
-        return self.strictest_level(roles, function_code) != "none"
+    def can(self, roles: Iterable[str], action_code: str) -> bool:
+        return self.strictest_level(roles, action_code) != "none"
 
     def classification(self) -> dict:
         return self.document.get("classification", {})

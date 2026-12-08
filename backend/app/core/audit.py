@@ -1,9 +1,17 @@
 from __future__ import annotations
 
+from starlette.requests import Request
 from sqlalchemy.orm import Session
 
 from app.db.enums import AuditResult
 from app.db.models import AuditLog
+
+
+def client_ip(request: Request) -> str | None:
+    forwarded = request.headers.get("X-Forwarded-For")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else None
 
 
 def write_audit(

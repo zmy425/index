@@ -43,6 +43,7 @@ class Project(Base):
         enum_column(ProjectStatus), nullable=False, default=ProjectStatus.PENDING
     )
     owner_id: Mapped[int] = mapped_column(ForeignKey("user.id"), nullable=False, index=True)
+    mentor_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"), nullable=True)
     planned_start: Mapped[date | None] = mapped_column(Date, nullable=True)
     planned_end: Mapped[date | None] = mapped_column(Date, nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

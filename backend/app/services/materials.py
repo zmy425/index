@@ -4,13 +4,14 @@ import logging
 from collections import Counter
 
 from fastapi import UploadFile
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import Principal
 from app.core.authz import get_policy
 from app.core.errors import ApiError, ErrorCode
+from app.core.time_utils import isoformat_cst
 from app.db.enums import (
     Classification,
     MaterialType,
@@ -27,6 +28,7 @@ from app.services.classification import (
     resolve_upload_classification,
 )
 from app.services.ingestion import ingest_material
+from app.services.projects import visible_project_ids
 from app.services.storage import (
     StoredFile,
     build_download_url,
@@ -68,10 +70,20 @@ def _uploader_brief(db: Session, uploader_id: int) -> dict:
     return {"id": uploader_id, "name": uploader.name if uploader else ""}
 
 
-def material_payload(db: Session, material: Material, *, uploader: dict | None = None) -> dict:
+def material_payload(
+    db: Session,
+    material: Material,
+    *,
+    uploader: dict | None = None,
+    project_name: str | None = None,
+) -> dict:
+    if project_name is None:
+        project = db.get(Project, material.project_id)
+        project_name = project.name if project else ""
     return {
         "id": material.id,
         "project_id": material.project_id,
+        "project_name": project_name,
         "type": material.type.value,
         "classification": material.classification.value,
         "title": material.title,
@@ -80,7 +92,7 @@ def material_payload(db: Session, material: Material, *, uploader: dict | None =
         "uploader": uploader or _uploader_brief(db, material.uploader_id),
         "current_version": material.current_version,
         "parse_status": material.parse_status.value,
-        "created_at": material.created_at.isoformat() if material.created_at else None,
+        "created_at": isoformat_cst(material.created_at),
     }
 
 
@@ -96,7 +108,7 @@ def version_payload(
         "size": version.size,
         "uploader": uploader or _uploader_brief(db, version.uploader_id),
         "is_current": version.is_current,
-        "created_at": version.created_at.isoformat() if version.created_at else None,
+        "created_at": isoformat_cst(version.created_at),
     }
 
 
@@ -106,12 +118,12 @@ def list_materials(
     project_id: int,
     *,
     page: int = 1,
-    page_size: int = 20,
+    page_size: int = 10,
     material_type: str | None = None,
     classification: str | None = None,
     parse_status: str | None = None,
 ) -> dict:
-    ensure_project_access(db, principal, project_id)
+    project = ensure_project_access(db, principal, project_id)
     page = max(1, page)
     page_size = min(100, max(1, page_size))
 
@@ -147,7 +159,88 @@ def list_materials(
         for user in db.execute(select(User).where(User.id.in_(uploader_ids))).scalars()
     }
     items = [
-        material_payload(db, material, uploader=uploaders.get(material.uploader_id))
+        material_payload(
+            db,
+            material,
+            uploader=uploaders.get(material.uploader_id),
+            project_name=project.name,
+        )
+        for material in page_rows
+    ]
+    return {"items": items, "page": page, "page_size": page_size, "total": total}
+
+
+def list_materials_across_projects(
+    db: Session,
+    principal: Principal,
+    *,
+    page: int = 1,
+    page_size: int = 10,
+    project_id: int | None = None,
+    material_type: str | None = None,
+    classification: str | None = None,
+    parse_status: str | None = None,
+    keyword: str | None = None,
+) -> dict:
+    page = max(1, page)
+    page_size = min(100, max(1, page_size))
+
+    if project_id is not None:
+        project = ensure_project_access(db, principal, project_id)
+        project_ids = [project.id]
+        project_names = {project.id: project.name}
+    else:
+        project_ids = visible_project_ids(db, principal)
+        if not project_ids:
+            return {"items": [], "page": page, "page_size": page_size, "total": 0}
+        project_names = {
+            project.id: project.name
+            for project in db.execute(
+                select(Project).where(Project.id.in_(project_ids))
+            ).scalars()
+        }
+
+    stmt = select(Material).where(Material.project_id.in_(project_ids))
+    if material_type:
+        stmt = stmt.where(Material.type == _coerce_type(material_type))
+    if classification:
+        stmt = stmt.where(Material.classification == _coerce_classification(classification))
+    if parse_status:
+        stmt = stmt.where(Material.parse_status == _coerce_parse_status(parse_status))
+    if keyword:
+        pattern = f"%{keyword.strip()}%"
+        stmt = stmt.where(or_(Material.title.ilike(pattern), Material.filename.ilike(pattern)))
+
+    rows = list(
+        db.execute(
+            stmt.order_by(Material.created_at.desc(), Material.id.desc())
+        ).scalars()
+    )
+    policy = get_policy()
+    visible = [
+        material
+        for material in rows
+        if policy.classification_visible(
+            principal.roles,
+            material.classification.value,
+            material.uploader_id == principal.user.id,
+        )
+    ]
+    total = len(visible)
+    start = (page - 1) * page_size
+    page_rows = visible[start : start + page_size]
+    uploader_ids = {material.uploader_id for material in page_rows}
+    uploaders = {
+        user.id: {"id": user.id, "name": user.name}
+        for user in db.execute(select(User).where(User.id.in_(uploader_ids))).scalars()
+    }
+    items = [
+        material_payload(
+            db,
+            material,
+            uploader=uploaders.get(material.uploader_id),
+            project_name=project_names.get(material.project_id, ""),
+        )
         for material in page_rows
     ]
     return {"items": items, "page": page, "page_size": page_size, "total": total}
@@ -199,6 +292,8 @@ def upload_material(
 
     material_type_value = _coerce_type(material_type)
     decision = resolve_upload_classification(material_type_value, classification, reason)
+    if decision.escalated and "teacher" not in principal.roles:
+        raise ApiError(ErrorCode.ACTION_FORBIDDEN, "仅教师可以上调材料密级")
     stored: StoredFile = save_upload(upload, project_id=project_id)
 
     material = Material(

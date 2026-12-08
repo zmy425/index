@@ -1,0 +1,41 @@
+{
+  "suite": "W1 验收",
+  "target": "inproc",
+  "base": "inproc(mock)",
+  "startedAt": "2026-11-18T01:40:52.172Z",
+  "elapsedMs": 3,
+  "passed": 6,
+  "failed": 0,
+  "checks": [
+    {
+      "name": "C1 三角色登录 + 菜单/权限矩阵差异",
+      "status": "PASS",
+      "detail": "菜单集合 3 种互不相同（院 8 / 师 6 / 生 5 项）"
+    },
+    {
+      "name": "C2 教师建立项 → 保存草稿 → 提交审批",
+      "status": "PASS",
+      "detail": "项目 XY-2026-006 draft → pending，流转记录 2 条"
+    },
+    {
+      "name": "C3 院长待审批列表 + 驳回必须填意见",
+      "status": "PASS",
+      "detail": "待审批 2 条；空意见驳回被 1001 拦下；驳回后状态 rejected"
+    },
+    {
+      "name": "C4 驳回后教师可编辑并再次提交 → 院长通过",
+      "status": "PASS",
+      "detail": "rejected → 编辑 → pending → approved；重复提交被 1007 拦住"
+    },
+    {
+      "name": "C5 越权探测：403/404 分流 + 不暴露存在性",
+      "status": "PASS",
+      "detail": "未登录 1003 / 无角色权限 1004 / 不可见 1005；院长全院可见"
+    },
+    {
+      "name": "C6 学生发起立项的卡点（ADR-003）",
+      "status": "PASS",
+      "detail": "无导师 1001 → 学生提交 1004 → 非成员 1005 → 院长 1004 → 导师提交 pending → 院长 approved"
+    }
+  ]
+}

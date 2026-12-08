@@ -33,6 +33,7 @@ def _normalize_chat_events(events: Iterator[Any]) -> Iterator[dict[str, Any]]:
     """RagFlow 把推理过程混在 answer 里，最终事件还会重复最后一段增量。"""
     thinking = False
     last_answer = ""
+    accumulated = ""
     for event in events:
         if not isinstance(event, dict):
             continue
@@ -50,14 +51,16 @@ def _normalize_chat_events(events: Iterator[Any]) -> Iterator[dict[str, Any]]:
             if cleaned != answer:
                 event = {**event, "answer": cleaned}
                 answer = cleaned
-            if event.get("final") and answer and answer == last_answer:
+            if event.get("final") and answer and answer in (last_answer, accumulated):
                 event = {**event, "answer": ""}
                 answer = ""
             if answer:
+                accumulated += answer
                 last_answer = answer
         yield event
 
 
+# create_chat/delete_chats/health/apply_parser_config are tooling-only; production uses the six ADR-001 capabilities.
 class RagFlowClient:
     """RagFlow 1.0 HTTP API Adapter.
 
@@ -532,6 +535,7 @@ class RagFlowClient:
         inputs: dict[str, Any] | None = None,
         user_id: str | None = None,
         return_trace: bool = False,
+        read_timeout: float | None = None,
     ) -> ChatResult:
         body: dict[str, Any] = {
             "agent_id": agent_id,
@@ -545,12 +549,19 @@ class RagFlowClient:
             body["inputs"] = inputs
         if user_id:
             body["user_id"] = user_id
-        data = self._request("POST", "/api/v1/agents/chat/completions", json_body=body) or {}
+        data = self._request(
+            "POST",
+            "/api/v1/agents/chat/completions",
+            json_body=body,
+            timeout=read_timeout,
+        ) or {}
+        # agent 响应比 chat 多一层：data.data{content,reference} + data.session_id。
+        inner = data.get("data") if isinstance(data.get("data"), dict) else {}
         return ChatResult(
-            answer=str(data.get("answer", "")),
-            reference=dict(data.get("reference") or {}),
+            answer=str(inner.get("content", "")),
+            reference=dict(inner.get("reference") or {}),
             session_id=str(data.get("session_id", "")),
-            message_id=str(data.get("id", "")),
+            message_id=str(data.get("message_id") or data.get("task_id") or ""),
             raw=data,
         )
 

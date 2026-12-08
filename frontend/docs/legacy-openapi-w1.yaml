@@ -1,0 +1,1078 @@
+openapi: 3.0.3
+
+info:
+  title: 学院项目团队智能化知识库平台 API
+  version: 0.1.0
+  description: |
+    W1 契约范围：认证 + 项目立项审批（FR-01）。
+    后续周次在同文件追加 tags，不改动已有路径的字段语义。
+
+    ## 三条硬约定
+    1. **统一信封**：所有响应都是 `{ code, message, data }`，`code = 0` 才算成功；
+       `message` 要能直接展示给学生看，不要写英文异常堆栈。
+    2. **令牌**：`Authorization: Bearer <token>`；失效返回 `1003`。
+    3. **越权**：资源不可见统一返回 `1005`（等价 404），**不要**用 403 暴露"这个材料存在"。
+
+    错误码全表见 `docs/ERROR-CODES.md`。
+
+servers:
+  - url: /api
+    description: 前端通过 vite 代理或 nginx 反代到后端
+
+tags:
+  - name: auth
+    description: 认证与当前用户
+  - name: project
+    description: 项目立项与审批（FR-01）
+  - name: material
+    description: 材料库：上传、分类归档、密级校验、版本（FR-04 / FR-05 / FR-08）
+
+security:
+  - bearerAuth: []
+
+paths:
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: 账号密码登录
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginPayload'
+      responses:
+        '200':
+          description: 登录成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/LoginResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/me:
+    get:
+      tags: [auth]
+      summary: 取当前登录用户（刷新页面后恢复登录态）
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: 退出登录（无状态实现可直接返回成功）
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+
+  /teachers:
+    get:
+      tags: [auth]
+      summary: 可选指导教师列表
+      description: 学生发起立项时必须指定一名指导教师（ADR-003），前端用它渲染下拉框。
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/User'
+
+  /projects:
+    get:
+      tags: [project]
+      summary: 项目列表（按可见性过滤 + 分页）
+      description: |
+        可见性：院长可见全院；教师/学生可见自己参与的项目（member_ids 含本人）。
+        不满足可见性的项目不出现在列表里，也不在 total 里计数。
+      parameters:
+        - name: keyword
+          in: query
+          schema: { type: string }
+          description: 匹配项目名称或编号
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/ProjectStatus' }
+        - name: stage
+          in: query
+          schema: { $ref: '#/components/schemas/ProjectStage' }
+        - name: mine
+          in: query
+          schema: { type: boolean, default: false }
+          description: 为 true 时只返回负责人是当前用户的项目（工作台「我负责的」卡片使用）
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 10 }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/ProjectPage'
+    post:
+      tags: [project]
+      summary: 创建立项申请（草稿）
+      description: |
+        允许的角色：teacher（完全）、student（受限）。
+        principal 不可发起立项（返回 1004）。
+
+        **学生发起（受限）的两条硬规则（ADR-003）**：
+        1. 必须传 `mentorId`，且该用户必须是 teacher 角色，否则返回 `1001`；
+           指定的指导教师自动加入项目成员。
+        2. 学生**不能**自己提交审批（`project:submit` 对 student 是 `none`），
+           由该指导教师调用 `/projects/{id}/submit` 完成确认。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectPayload'
+      responses:
+        '200':
+          description: 创建成功，返回完整项目对象
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Project'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /projects/pending:
+    get:
+      tags: [project]
+      summary: 待审批列表（仅院长）
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Project'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /projects/{id}:
+    get:
+      tags: [project]
+      summary: 项目详情
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Project'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [project]
+      summary: 修改立项申请（仅负责人，且状态为 draft / rejected）
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectPayload'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Project'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /projects/{id}/submit:
+    post:
+      tags: [project]
+      summary: 提交审批（draft / rejected → pending）
+      description: |
+        谁能提交（ADR-003）：
+        * 教师本人的项目 —— 仅项目负责人（ownerId）；
+        * 学生发起的项目 —— 仅该项目指定的指导教师（mentorId）。
+        其他人调用返回 `1004`；状态不是 draft / rejected 返回 `1007`。
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Project'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /projects/{id}/approve:
+    post:
+      tags: [project]
+      summary: 审批立项（仅院长，pending → approved / rejected）
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalPayload'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Project'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /materials:
+    get:
+      tags: [material]
+      summary: 材料列表（按项目 / 类型 / 密级 / 解析状态过滤 + 分页）
+      description: |
+        可见性（PRD 2.1 / 3.2）：
+        * 院长：全部材料；
+        * 教师：所属项目的全部材料（含受限）；
+        * 学生：所属项目内 **非受限** 材料 + **本人上传** 的受限材料。
+
+        解析中（`parsing`）的材料会出现在列表里，但不进入检索范围。
+      parameters:
+        - { name: projectId, in: query, schema: { type: string } }
+        - { name: type, in: query, schema: { $ref: '#/components/schemas/MaterialType' } }
+        - { name: classification, in: query, schema: { $ref: '#/components/schemas/Classification' } }
+        - { name: parseStatus, in: query, schema: { $ref: '#/components/schemas/ParseStatus' } }
+        - { name: keyword, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 10 } }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/MaterialPage'
+    post:
+      tags: [material]
+      summary: 上传材料（multipart/form-data）
+      description: |
+        校验顺序（与 `docs/ERROR-CODES.md` 一致，别调换）：
+        1. 项目可见性 → `1005`；
+        2. 类型合法 → `1001`；
+        3. **未定级不得入库** → `1001`（classification 必填）；
+        4. 文件合法（非空 / ≤20MB / 扩展名白名单）→ `1012`；
+        5. 放宽可见性（比类型默认密级更开放）：仅教师可操作 `1004`，且必须带 `reason` `1001`；
+        6. 通过后创建材料，`parseStatus=parsing`，解析完成后转 `searchable`。
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [projectId, type, classification, file]
+              properties:
+                projectId: { type: string }
+                type: { $ref: '#/components/schemas/MaterialType' }
+                classification: { $ref: '#/components/schemas/Classification' }
+                title: { type: string, maxLength: 120, description: 留空则取文件名 }
+                reason: { type: string, maxLength: 200, description: 放宽密级时必填，用于留痕 }
+                file: { type: string, format: binary }
+      responses:
+        '200':
+          description: 入库成功（已触发解析）
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Material'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /materials/{id}:
+    get:
+      tags: [material]
+      summary: 材料详情（含版本历史）
+      parameters:
+        - $ref: '#/components/parameters/MaterialId'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/MaterialDetail'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /materials/{id}/versions:
+    post:
+      tags: [material]
+      summary: 追加新版本（FR-08）
+      description: |
+        只有提交人或教师可以追加。成功后 `currentVersion + 1`、`versionCount + 1`，
+        解析状态回到 `parsing`，`ragflowDocId` 清空等待重新解析。
+      parameters:
+        - $ref: '#/components/parameters/MaterialId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Material'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /projects/{id}/tasks:
+    get:
+      tags: [project]
+      summary: 任务清单（FR-03）
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/Task' }
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [project]
+      summary: 新增任务
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaskCreate' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/Task' }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /projects/{id}/tasks/{taskId}:
+    patch:
+      tags: [project]
+      summary: 切换任务状态（todo / doing / done）
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - name: taskId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaskStatusUpdate' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/Task' }
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /materials/{id}/parse:
+    post:
+      tags: [material]
+      summary: 解析失败重试（failed → parsing）
+      description: |
+        只对解析失败或未完成的材料有效；已可检索的材料调用返回 `1001`。
+        成功后平台轮询 `GET /materials` 会看到状态推进到 searchable。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/Material' }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /materials/{id}/parse-status:
+    get:
+      tags: [material]
+      summary: 解析状态（前端轮询用）
+      description: |
+        材料处于 parsing 时前端每 2–3 秒轮询一次，直到 searchable / failed。
+        * `progress` 是 0–1 的小数，仅用于进度条，不保证单调递增；
+        * 失败时 `parseError` 放引擎原文（例如 "embedding requested but encoder resolution returned nil"），
+          界面上折叠展示给教师，**不要整段抛给学生**；
+        * `ragflowDocId` 为空表示引擎侧还没有文档 id，此时不可检索。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/ParseStatusResult' }
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /qa/sessions:
+    post:
+      tags: [qa]
+      summary: 新建问答会话
+      description: 会话按项目隔离；平台据此推导出允许检索的数据集白名单。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QaSessionCreate' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/QaSession' }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /qa/sessions/{sessionId}/messages:
+    get:
+      tags: [qa]
+      summary: 会话历史消息（按时间升序）
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/QaMessage' }
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /qa/ask:
+    post:
+      tags: [qa]
+      summary: 提问（SSE 流式，带引用）
+      description: |
+        `Content-Type: text/event-stream`。每帧形如 `data: <JSON>`，JSON 必含 `type`：
+
+        | type | 载荷 | 说明 |
+        |---|---|---|
+        | `delta` | `{ text }` | 答案增量文本，前端**追加** |
+        | `citations` | `{ citations: Citation[] }` | 引用列表，通常在 delta 结束后发一次 |
+        | `done` | `{ messageId, sessionId, degraded }` | 结束帧，必须发 |
+        | `error` | `{ code, message }` | 引擎失败；**随后仍要发 done(degraded=true)** |
+
+        硬约束（对应 AC-04 / AC-05）：
+        1. 检索范围 = 项目授权 ∩ 文档密级 ∩ 角色，由**服务端**计算，不接受前端传 datasetId；
+        2. 没有可引用片段时，`delta` 只允许输出固定话术"现有材料中没有相关依据"，不得编造；
+        3. 引擎不可用时发 `error` + `done(degraded=true)`，前端展示降级提示。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QaAskPayload' }
+      responses:
+        '200':
+          description: SSE 流
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                example: 'data: {"type":"delta","text":"验收标准"}\n\ndata: {"type":"done","degraded":false}\n\n'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    ProjectId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    MaterialId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+
+  responses:
+    BadRequest:
+      description: 参数不合法（code=1001）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Envelope'
+    Unauthorized:
+      description: 未登录或令牌失效（code=1002 / 1003）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Envelope'
+    Forbidden:
+      description: 角色无权执行该动作（code=1004）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Envelope'
+    NotFound:
+      description: 资源不存在或不可见（code=1005，越权也走这里）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Envelope'
+    Conflict:
+      description: 状态机不允许的流转或重复提交（code=1007）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Envelope'
+
+  schemas:
+    Envelope:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: integer
+          description: 0 成功，非 0 见 docs/ERROR-CODES.md
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          nullable: true
+        traceId:
+          type: string
+          description: 请求追踪号，便于联调排查
+
+    RoleCode:
+      type: string
+      enum: [principal, teacher, student]
+      description: 院长 / 教师 / 学生（项目成员）
+
+    User:
+      type: object
+      required: [id, name, account, roles]
+      properties:
+        id: { type: string, example: u2 }
+        name: { type: string, example: 李文博 }
+        account: { type: string, example: teacher }
+        roles:
+          type: array
+          items: { $ref: '#/components/schemas/RoleCode' }
+        title: { type: string, example: 副教授 / 项目负责人 }
+
+    LoginPayload:
+      type: object
+      required: [account, password]
+      properties:
+        account: { type: string, example: teacher }
+        password: { type: string, example: '123456' }
+
+    LoginResult:
+      type: object
+      required: [token, user]
+      properties:
+        token: { type: string, example: 'eyJhbGciOi...' }
+        user: { $ref: '#/components/schemas/User' }
+
+    ProjectStatus:
+      type: string
+      enum: [draft, pending, approved, rejected, archived]
+      description: 草稿 / 待审批 / 已立项 / 已驳回 / 已归档
+
+    ProjectStage:
+      type: string
+      enum: [initiation, materials, analysis, closing]
+      description: 立项启动 / 材料汇总 / 分析督导 / 结项归档
+
+    MilestoneStatus:
+      type: string
+      enum: [todo, doing, done, overdue]
+
+    Milestone:
+      type: object
+      required: [title, dueDate]
+      properties:
+        id: { type: string }
+        title: { type: string, example: 需求确认与原型评审 }
+        dueDate:
+          type: string
+          format: date
+          example: '2026-12-10'
+        status: { $ref: '#/components/schemas/MilestoneStatus' }
+
+    ApprovalInfo:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [none, pending, approved, rejected]
+        comment: { type: string }
+        reviewerName: { type: string }
+        reviewedAt: { type: string, format: date-time }
+
+    ProjectHistory:
+      type: object
+      required: [at, action, actorName]
+      properties:
+        at: { type: string, format: date-time }
+        action: { type: string, example: 提交审批 }
+        actorName: { type: string }
+        comment: { type: string }
+
+    Project:
+      type: object
+      required:
+        [id, name, background, goal, stage, status, ownerId, ownerName, memberIds, memberNames, milestones, createdAt, approval, history]
+      properties:
+        id: { type: string, example: p1 }
+        name: { type: string, example: 智慧校园访客管理系统 }
+        code: { type: string, example: XY-2026-001 }
+        background: { type: string }
+        goal: { type: string }
+        stage: { $ref: '#/components/schemas/ProjectStage' }
+        status: { $ref: '#/components/schemas/ProjectStatus' }
+        ownerId: { type: string }
+        ownerName: { type: string }
+        mentorId:
+          type: string
+          description: 指导教师 id；学生发起的项目必有值
+        mentorName: { type: string }
+        memberIds:
+          type: array
+          items: { type: string }
+        memberNames:
+          type: array
+          items: { type: string }
+        milestones:
+          type: array
+          items: { $ref: '#/components/schemas/Milestone' }
+        createdAt: { type: string, format: date-time }
+        submittedAt: { type: string, format: date-time }
+        approval: { $ref: '#/components/schemas/ApprovalInfo' }
+        history:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectHistory' }
+
+    ProjectPayload:
+      type: object
+      required: [name, background, goal, milestones]
+      properties:
+        name: { type: string, maxLength: 60 }
+        background: { type: string, maxLength: 500 }
+        goal: { type: string, maxLength: 500 }
+        milestones:
+          type: array
+          items: { $ref: '#/components/schemas/Milestone' }
+        mentorId:
+          type: string
+          description: 学生发起时必填；教师发起时忽略
+
+    ApprovalPayload:
+      type: object
+      required: [decision]
+      properties:
+        decision:
+          type: string
+          enum: [approve, reject]
+        comment:
+          type: string
+          description: 驳回时必填，否则返回 1001
+          maxLength: 300
+
+    ProjectPage:
+      type: object
+      required: [list, total, page, size]
+      properties:
+        list:
+          type: array
+          items: { $ref: '#/components/schemas/Project' }
+        total: { type: integer }
+        page: { type: integer }
+        size: { type: integer }
+
+    MaterialType:
+      type: string
+      enum: [requirement, meeting, process, result]
+      description: 需求类 / 会议纪要 / 过程产物 / 成果与结项（决定默认密级）
+
+    Classification:
+      type: string
+      enum: [public, project, restricted]
+      description: 公开 / 项目内 / 受限
+
+    ParseStatus:
+      type: string
+      enum: [uploading, parsing, searchable, failed]
+      description: 只有 searchable 才允许进入检索范围
+
+    MaterialVersion:
+      type: object
+      required: [id, versionNo, fileName, sizeBytes, uploaderName, isCurrent, createdAt]
+      properties:
+        id: { type: string }
+        versionNo: { type: integer }
+        fileName: { type: string }
+        sizeBytes: { type: integer }
+        uploaderName: { type: string }
+        isCurrent: { type: boolean }
+        createdAt: { type: string, format: date-time }
+
+    Material:
+      type: object
+      required:
+        [id, projectId, projectName, type, classification, title, fileName, sizeBytes, storageKey, uploaderId, uploaderName, currentVersion, versionCount, parseStatus, createdAt, updatedAt]
+      properties:
+        id: { type: string, example: mat1 }
+        projectId: { type: string }
+        projectName: { type: string }
+        type: { $ref: '#/components/schemas/MaterialType' }
+        classification: { $ref: '#/components/schemas/Classification' }
+        classificationReason:
+          type: string
+          description: 偏离类型默认密级时的理由（留痕）
+        title: { type: string }
+        fileName: { type: string }
+        mime: { type: string }
+        sizeBytes: { type: integer }
+        storageKey: { type: string, description: MinIO 对象键 }
+        uploaderId: { type: string }
+        uploaderName: { type: string }
+        currentVersion: { type: integer }
+        versionCount: { type: integer }
+        parseStatus: { $ref: '#/components/schemas/ParseStatus' }
+        parseError: { type: string }
+        ragflowDocId:
+          type: string
+          description: 引擎文档 id；解析成功后才有值（对接约定 3 的映射）
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    MaterialDetail:
+      allOf:
+        - $ref: '#/components/schemas/Material'
+        - type: object
+          required: [versions]
+          properties:
+            versions:
+              type: array
+              items: { $ref: '#/components/schemas/MaterialVersion' }
+
+    MaterialPage:
+      type: object
+      required: [list, total, page, size]
+      properties:
+        list:
+          type: array
+          items: { $ref: '#/components/schemas/Material' }
+        total: { type: integer }
+        page: { type: integer }
+        size: { type: integer }
+
+    TaskStatus:
+      type: string
+      enum: [todo, doing, done]
+      description: 未开始 / 进行中 / 已完成
+
+    Task:
+      type: object
+      required: [id, projectId, title, ownerId, ownerName, dueDate, status]
+      properties:
+        id: { type: string, example: t1 }
+        projectId: { type: string }
+        milestoneId:
+          type: string
+          description: 归属里程碑；为空表示直接挂在项目下
+        title: { type: string, example: 访谈保卫处，确认三校门通行规则 }
+        ownerId: { type: string }
+        ownerName: { type: string }
+        dueDate: { type: string, description: YYYY-MM-DD }
+        status: { $ref: '#/components/schemas/TaskStatus' }
+
+    TaskCreate:
+      type: object
+      required: [title, dueDate]
+      properties:
+        title: { type: string }
+        dueDate: { type: string, description: YYYY-MM-DD }
+        milestoneId: { type: string }
+        ownerId: { type: string, description: 默认当前用户 }
+        ownerName: { type: string, description: 默认当前用户 }
+
+    TaskStatusUpdate:
+      type: object
+      required: [status]
+      properties:
+        status: { $ref: '#/components/schemas/TaskStatus' }
+
+    ParseStatusResult:
+      type: object
+      required: [materialId, parseStatus]
+      properties:
+        materialId: { type: string }
+        parseStatus: { $ref: '#/components/schemas/ParseStatus' }
+        progress:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: 0–1，仅用于进度条
+        parseError:
+          type: string
+          description: 失败原因（引擎原文），界面折叠展示
+        ragflowDocId:
+          type: string
+          nullable: true
+          description: 为空表示引擎侧还没有文档 id，此时不可检索
+        updatedAt: { type: string, format: date-time }
+
+    Citation:
+      type: object
+      required: [materialId, docName, pageNo, snippet, classification]
+      description: |
+        引用溯源三件套（FR-15）。字段取自 RagFlow 的 chunk，但已由后端归一化：
+        * `docName` 由 `document_name ?? document_keyword` 得来（两个接口字段名不同）；
+        * `positions` 原样透传，是 [[page, x0, x1, top, bottom], ...]，**可能多个框**；
+        * `pageNo` 取 positions[0][0]，纯文本类材料可能为空。
+      properties:
+        materialId: { type: string, description: 平台侧材料 id }
+        chunkNo:
+          type: integer
+          description: chunk 序号，对应引擎 reference.chunks 的下标（答案里的 [ID:n] 就是它）
+        docName: { type: string, example: prd.pdf }
+        pageNo:
+          type: integer
+          nullable: true
+          description: 从 1 开始的页码
+        positions:
+          type: array
+          description: 引擎原始包围盒数组，前端据此画高亮
+          items:
+            type: array
+            items: { type: number }
+        snippet: { type: string, description: 命中片段原文（表格类可能是 HTML） }
+        classification: { $ref: '#/components/schemas/Classification' }
+        verified:
+          type: boolean
+          description: true 表示已通过密级与授权的二次校验（FR-16）
+
+    QaSession:
+      type: object
+      required: [id, projectId, createdAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        title: { type: string, example: 关于验收标准的讨论 }
+        messageCount: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    QaSessionCreate:
+      type: object
+      required: [projectId]
+      properties:
+        projectId: { type: string }
+        title: { type: string }
+
+    QaMessage:
+      type: object
+      required: [id, sessionId, role, content, createdAt]
+      properties:
+        id: { type: string }
+        sessionId: { type: string }
+        role:
+          type: string
+          enum: [user, assistant]
+        content: { type: string }
+        citations:
+          type: array
+          items: { $ref: '#/components/schemas/Citation' }
+        degraded:
+          type: boolean
+          description: true 表示这条回答是引擎不可用时的降级响应（AC-05）
+        createdAt: { type: string, format: date-time }
+
+    QaAskPayload:
+      type: object
+      required: [projectId, question]
+      properties:
+        sessionId:
+          type: string
+          description: 不传则新建会话（响应里的 done 帧会带回来）
+        projectId: { type: string }
+        question: { type: string, example: 这个项目的验收标准是什么？ }
